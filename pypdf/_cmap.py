@@ -4,7 +4,7 @@ from binascii import unhexlify
 from functools import partial
 from hashlib import sha256
 from io import BytesIO
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Union, cast
 
 from ._codecs import adobe_glyphs, charset_encoding
 from ._utils import logger_error, logger_warning
@@ -90,7 +90,7 @@ def _parse_encoding(
     # or when base encoding is absent from an encoding dictionary.
     if (
         (has_no_encoding or has_no_base_encoding) and
-        ft.get("/Subtype", "") == "/Type1"
+        ft.get("/Subtype", "") in {"/Type1", "/TrueType"}
     ):
         embedded_font_encoding = _parse_encoding_from_embedded_font(ft)
 
@@ -520,13 +520,15 @@ def _parse_encoding_from_embedded_font(font_dictionary: DictionaryObject) -> dic
     if not any(
         (font_file := target) in font_descriptor
         and isinstance(font_file_dict := cast(StreamObject, font_descriptor[font_file]), StreamObject)
-        for target in ("/FontFile", "/FontFile3")
+        for target in ("/FontFile", "/FontFile2", "/FontFile3")
     ):
         return {}
 
     font_file_handlers = {
         # A normal Type1 font file, can be part of a Type1 or MMType1 font dictionary.
         "/FontFile": _derive_encoding_from_type1_font_file,
+        # A TrueType font file
+        "/FontFile2": _derive_encoding_from_truetype_font_file,
         # A CFF Type1 font file, as part of a Type1 or MMType1 font dictionary.
         "/FontFile3": _derive_encoding_from_cff_type1_font_file,
     }
@@ -557,10 +559,15 @@ def _parse_encoding_from_embedded_font(font_dictionary: DictionaryObject) -> dic
     return cached.embedded_font_encoding
 
 
-def _glyph_name_to_unicode(glyph_name: str) -> str | None:
+def _glyph_name_to_unicode(glyph_name: str, is_ttf: bool = False) -> str | None:
     try:
         return adobe_glyphs[glyph_name]
     except KeyError:
+        if is_ttf:
+            # Don't resolve glyph names from TrueType Fonts if we can't find them in the
+            # Adobe Glyph list. We'll fall back to WinAnsiEncoding or MacRomanEncoding
+            # elsewhere in that case.
+            return None
         if glyph_name.startswith("/uni"):
             code_point = glyph_name[4:]
         elif glyph_name.startswith("/u"):
@@ -667,3 +674,58 @@ def load_fonttools_table(table_name: str, is_critical: bool, tt_font_object: "TT
         return None
 
     return table
+
+
+def _resolve_ttf_char_code(char_code: int, glyph_name: str, encoding: str) -> str | None:
+    """
+    Resolve a single-byte TrueType character code and glyph name to a Unicode character.
+    Uses ``encoding`` as a fallback.
+    """
+    # No need to check whether glyph_name isn't empty or ".notdef, because a fontTools
+    # cmap (from which we derive glyph_name) will not return a character code for a
+    # .notdef glyph, and it will generate a glyph name for an unnamed glyph.
+    if char_code >= 256:
+        return None
+    if (unipoint := _glyph_name_to_unicode(f"/{glyph_name}", is_ttf=True)):
+        return unipoint
+    try:
+        return bytes([char_code]).decode(encoding)
+    except UnicodeDecodeError:
+        return None
+
+
+def _derive_encoding_from_truetype_font_file(font_data: bytes) -> dict[int, str]:
+    """Derive an encoding from an embedded TrueType font file (see PDF specification Section 9.6.6.4)."""
+    embedded_font_encoding: dict[int, str] = {}
+    try:
+        from fontTools.ttLib import TTFont  # noqa: PLC0415
+        with TTFont(BytesIO(font_data)) as tt_font_object:
+            cmap_table = load_fonttools_table(
+                table_name="cmap", is_critical=False, tt_font_object=tt_font_object
+            )
+            if not cmap_table:
+                return embedded_font_encoding
+
+            # Microsoft Symbol (3, 0): Table keys can exist in four different ranges: 0x0000..0x00FF,
+            # 0xF000..0xF0FF, 0xF100..0xF1FF and 0xF200..0xF2FF. They need to be normalized to 0x00..0xFF.
+            if win_sym := cmap_table.getcmap(3, 0):
+                for raw_code, glyph_name in win_sym.cmap.items():
+                    char_code = raw_code & 0x00FF if (raw_code >> 8) in (0xF0, 0xF1, 0xF2) else raw_code
+                    if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, "cp1252")):
+                        embedded_font_encoding[char_code] = unipoint
+                if embedded_font_encoding:
+                    return embedded_font_encoding
+
+            # Macintosh Roman (1, 0): Table keys are direct 0..255 byte codes
+            if not (mac_roman := cmap_table.getcmap(1, 0)):
+                return embedded_font_encoding
+
+            for char_code, glyph_name in mac_roman.cmap.items():
+                if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, "mac_roman")):
+                    embedded_font_encoding[char_code] = unipoint
+            return embedded_font_encoding
+
+    except MemoryError:  # pragma: no cover  # TODO: BLE001
+        raise
+    except Exception:
+        return embedded_font_encoding
