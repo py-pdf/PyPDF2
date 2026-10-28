@@ -19,7 +19,7 @@ from pypdf.generic import (
     TextStringObject,
 )
 
-from .._cmap import get_encoding
+from .._cmap import get_encoding, load_fonttools_table
 from .._codecs import encoding_dict_from_named_encoding
 from .._codecs.adobe_glyphs import adobe_glyphs
 from .._utils import logger_warning
@@ -29,7 +29,6 @@ from ..errors import LimitReachedError, PdfReadError
 if TYPE_CHECKING:
     from fontTools.ttLib.tables._h_e_a_d import table__h_e_a_d
     from fontTools.ttLib.tables._p_o_s_t import table__p_o_s_t
-    from fontTools.ttLib.tables.DefaultTable import DefaultTable
     from fontTools.ttLib.tables.O_S_2f_2 import table_O_S_2f_2
 
     from .._writer import PdfWriter
@@ -548,44 +547,6 @@ class Font:
         )
 
     @staticmethod
-    def _load_fonttools_table(table_name: str, is_critical: bool, tt_font_object: TTFont) -> DefaultTable | None:
-        """Once we have a TTFont object, we can try to get the necessary font tables from
-        which we collect the information to instantiate a Font class. However, some of
-        these tables might be missing from the embedded font file, and others might be
-        corrupt in some form and then throw a struct.error on decompilation. We decompile
-        all tables we need using this method to guard against fontTools exceptions.
-
-        This method distinguishes between optional tables and critical tables without which
-        we cannot instantiate a Font. For critical tables, raises PdfReadError if missing
-        OR if binary data is corrupt. For optional tables, it logs warnings instead.
-        """
-        try:
-            # tt_font.get() automatically triggers table.decompile() under the hood
-            table = tt_font_object.get(table_name)
-            if table is None:
-                if is_critical:
-                    raise PdfReadError(f"Font file does not have a {table_name!r} table")
-                logger_warning(
-                    "Optional font table %(table_name)r is missing from font file",
-                    source=__name__,
-                    table_name=table_name
-                )
-                return None
-        except Exception as exception:
-            if is_critical:
-                raise PdfReadError(
-                    f"Font table {table_name!r} is corrupt or truncated: {exception}"
-                ) from exception
-            logger_warning(
-                "Optional font table %(table_name)r is corrupt and will be ignored: %(exception)s",
-                source=__name__,
-                table_name=table_name,
-                exception=exception
-            )
-            return None
-        return table
-
-    @staticmethod
     def _get_font_flags_from_truetype_font_tables(
             header_table: table__h_e_a_d,
             postscript_table: table__p_o_s_t,
@@ -664,7 +625,7 @@ class Font:
                 os2_table,
                 postscript_table
             ) = (
-                cls._load_fonttools_table(
+                load_fonttools_table(
                     table_name=table_name,
                     is_critical=table_name in {"head", "hmtx", "cmap"},
                     tt_font_object=tt_font_object
@@ -811,7 +772,7 @@ class Font:
             else:
                 with tt_font_object:
                     # Read reverse_cmap and encoding_cmap from the font file if we can get a cmap
-                    tt_font_cmap_table = self._load_fonttools_table(
+                    tt_font_cmap_table = load_fonttools_table(
                         table_name="cmap", is_critical=False, tt_font_object=tt_font_object
                     )
                     if tt_font_cmap_table and (best_cmap := tt_font_cmap_table.getBestCmap()):

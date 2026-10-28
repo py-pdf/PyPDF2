@@ -4,11 +4,11 @@ from binascii import unhexlify
 from functools import partial
 from hashlib import sha256
 from io import BytesIO
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ._codecs import adobe_glyphs, charset_encoding
 from ._utils import logger_error, logger_warning
-from .errors import LimitReachedError
+from .errors import LimitReachedError, PdfReadError
 from .generic import (
     ArrayObject,
     DecodedStreamObject,
@@ -18,6 +18,11 @@ from .generic import (
     is_null_or_none,
 )
 from .generic._data_structures import _FontFileEncoding
+
+if TYPE_CHECKING:
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables.DefaultTable import DefaultTable
+
 
 _predefined_cmap: dict[str, str] = {
     "/Identity-H": "utf-16-be",
@@ -622,3 +627,43 @@ def _derive_encoding_from_type1_font_file(font_data: bytes) -> dict[int, str]:
                 embedded_font_encoding[i] = unipoint
 
     return embedded_font_encoding
+
+
+def load_fonttools_table(table_name: str, is_critical: bool, tt_font_object: "TTFont") -> Union["DefaultTable", None]:
+    """Once we have a TTFont object, we can try to get the necessary font tables from
+    which we collect the information to instantiate a Font class. However, some of
+    these tables might be missing from the embedded font file, and others might be
+    corrupt in some form and then throw a struct.error on decompilation. We decompile
+    all tables we need using this method to guard against fontTools exceptions.
+
+    This method distinguishes between optional tables and critical tables without which
+    we cannot instantiate a Font. For critical tables, raises PdfReadError if missing
+    OR if binary data is corrupt. For optional tables, it logs warnings instead.
+    """
+    try:
+        # tt_font.get() automatically triggers table.decompile() under the hood
+        table = tt_font_object.get(table_name)
+        if table is None:
+            if is_critical:
+                raise PdfReadError(f"Font file does not have a {table_name!r} table")
+            logger_warning(
+                "Optional font table %(table_name)r is missing from font file",
+                source=__name__,
+                table_name=table_name
+            )
+            return None
+
+    except Exception as exception:
+        if is_critical:
+            raise PdfReadError(
+                f"Font table {table_name!r} is corrupt or truncated: {exception}"
+            ) from exception
+        logger_warning(
+            "Optional font table %(table_name)r is corrupt and will be ignored: %(exception)s",
+            source=__name__,
+            table_name=table_name,
+            exception=exception
+        )
+        return None
+
+    return table
