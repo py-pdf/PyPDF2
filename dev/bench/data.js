@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796567757564,
+  "lastUpdate": 1796567948331,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -185533,6 +185533,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.06324438619738106",
             "extra": "mean: 670.2977032000035 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "stefan6419846",
+            "username": "stefan6419846"
+          },
+          "committer": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "stefan6419846",
+            "username": "stefan6419846"
+          },
+          "distinct": true,
+          "id": "a53597750ab4bb50b271e5d36c6c026a38e9d06a",
+          "message": "REL: 7.3.0\n\n## What's new\n\n### Deprecations (DEP)\n- Deprecate ViewerPreferences.PRINT_SCALING (#4543) by @zeyadrabie\n\n### New Features (ENH)\n- Un-premultiply soft-mask /Matte colors when extracting images (#4506) by @CHX606\n- Mask password field values in generated appearance streams (#4553) by @DicksonWu654\n\n### Performance Improvements (PI)\n- Read hex strings in chunks instead of byte by byte (#4567) by @g4lb\n- Walk shared arrays of name trees only once (#4575) by @MartinThoma\n- Add a transformation to a page without parsing its content (#4571) by @MartinThoma\n- Return embedded JPEG images unchanged instead of re-encoding them (#4448) by @Goldloli\n- Avoid copying the stream in get_stream_size() and get_stream_data() (#4378) by @lyn1dev\n\n### Bug Fixes (BUG)\n- Store the reference of a page object given to Destination (#4555) by @MartinThoma\n- Track the font through q/Q when removing text by font name (#4516) by @Krushil-Dhankecha\n- Keep /Indexed images with a CMYK base as PNG (#4550) by @Master-Norna\n\n[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.2.0...7.3.0)",
+          "timestamp": "2026-12-06T15:34:17+01:00",
+          "tree_id": "29fde12a8c2121b97cef1a207c5d8f1c3ad832f3",
+          "url": "https://github.com/py-pdf/pypdf/commit/a53597750ab4bb50b271e5d36c6c026a38e9d06a"
+        },
+        "date": 1796567931645,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 29.36934075486355,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0035462887857950595",
+            "extra": "mean: 34.04911292856992 msec\nrounds: 28"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 35.33139977008823,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0051995731234673916",
+            "extra": "mean: 28.303435655176212 msec\nrounds: 29"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.034427135262093,
+            "unit": "iter/sec",
+            "range": "stddev: 0.013849195598351502",
+            "extra": "mean: 966.7186463999997 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 48.47640328520052,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010858350332044239",
+            "extra": "mean: 20.628593134616743 msec\nrounds: 52"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.27042298571676576,
+            "unit": "iter/sec",
+            "range": "stddev: 0.22932183145838433",
+            "extra": "mean: 3.6979105061999973 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.532851853917783,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02880535521129257",
+            "extra": "mean: 652.3787654000103 msec\nrounds: 5"
           }
         ]
       }
