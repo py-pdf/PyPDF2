@@ -680,8 +680,14 @@ class PdfReader(PdfDocCommon):
             if current_object in self._known_objects:
                 raise LimitReachedError(f"Detected loop with self reference for {indirect_reference!r}.")
             self._known_objects.add(current_object)
-            retval = read_object(self.stream, self)
-            self._known_objects.remove(current_object)
+            try:
+                retval = read_object(self.stream, self)
+                if isinstance(retval, IndirectObject):
+                    # The object body is itself an indirect reference
+                    # (e.g. "4 0 obj 5 0 R endobj"); follow the chain.
+                    retval = retval.get_object()
+            finally:
+                self._known_objects.remove(current_object)
 
             # override encryption is used for the /Encrypt dictionary
             if not self._override_encryption and self._encryption is not None:
