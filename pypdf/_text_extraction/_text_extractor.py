@@ -256,19 +256,18 @@ class TextExtraction:
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None,
         actual_str_size: dict[str, float],
     ) -> tuple[str, bool, dict[str, float]]:
-        text_operands, is_str_operands, font_widths, glyph_count, space_count = get_text_operands(
+        text_units, is_str_operands, font_widths, glyph_count, space_count = get_text_operands(
             operands, cm_matrix, tm_matrix, font, orientations
         )
         if is_str_operands:
-            text += text_operands
+            text += "".join(text_units)
         else:
             text, rtl_dir, completed = get_display_str(
                 text,
                 cm_matrix,
                 tm_matrix,  # text matrix
                 font_resource,
-                font,
-                text_operands,
+                text_units,
                 font_size,
                 rtl_dir,
                 visitor_text,

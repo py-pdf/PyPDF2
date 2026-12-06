@@ -742,3 +742,68 @@ def test_simple_font_space_char_with_tounicode_cmap() -> None:
     })
     font = Font.from_font_resource(font_resource)
     assert font.space_char == "%"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "character_map", "data", "codes", "text_units", "counts"),
+    [
+        pytest.param(
+            {65: "A", 66: "ß", 1: "\x01"}, {"\x01": "fi"}, b"AB\x01",
+            "AB\x01", ["A", "ß", "fi"], (3, 0),
+            id="simple-font-encoding-then-tounicode",
+        ),
+        pytest.param({}, {}, b"\x41", "A", ["A"], (1, 0), id="simple-font-code-without-encoding-entry"),
+        pytest.param({65: "A", 32: " "}, {}, b"A A", "A A", ["A", " ", "A"], (3, 1), id="simple-font-with-space"),
+        pytest.param("utf-16-be", {}, b"\x4e\x2d\x65\x87", "中文", ["中", "文"], (2, 0), id="named-encoding"),
+        pytest.param(
+            "utf-16-be", {"\x01": "x"}, b"\x00\x01", "\x01", ["x"], (1, 0), id="named-encoding-then-tounicode"
+        ),
+        pytest.param(
+            "utf-16-be", {}, b"\x4e\x2d\xc1", "中\ufffd", ["中", "\ufffd"], (1, 0), id="named-encoding-odd-byte-count"
+        ),
+        pytest.param(
+            "utf-16-be", {}, b"\xd8\x00\xdc\x00", "\U00010000", ["\U00010000"], (2, 0),
+            id="two-byte-codes-forming-a-surrogate-pair",
+        ),
+        pytest.param(
+            "cp932", {}, b"\x82\xa0 A", "\u3042 A", ["\u3042", " ", "A"], (3, 1),
+            id="mixed-single-and-two-byte-codes",
+        ),
+    ],
+)
+def test_font_decode(
+    encoding: str | dict[int, str],
+    character_map: dict[str, str],
+    data: bytes,
+    codes: str,
+    text_units: list[str],
+    counts: tuple[int, int],
+) -> None:
+    """
+    The font encoding is applied first, then the /ToUnicode map (ISO 32000-2:2020, 9.10.2).
+
+    Character spacing applies to every character code, word spacing only to the
+    single-byte code 32 (ISO 32000-2:2020, 9.3.2 and 9.3.3).
+    """
+    font = Font(name="Test", encoding=encoding, character_map=character_map)
+
+    decoded = font.decode(data)
+
+    assert decoded.codes == codes
+    assert decoded.text_units == text_units
+    assert decoded.text == "".join(text_units)
+    assert (decoded.code_count, decoded.space_code_count) == counts
+
+
+def test_font_get_advance_width() -> None:
+    """The space character counts with space_width; other characters with their glyph width or the default."""
+    font = Font(
+        name="Test",
+        encoding={},
+        character_widths={" ": 999, "A": 600, "default": 500},
+        space_width=250,
+    )
+
+    assert font.get_advance_width("A A") == 600 + 250 + 600
+    assert font.get_advance_width("B") == 500
+    assert font.get_advance_width("") == 0

@@ -1146,11 +1146,11 @@ def test_get_text_operands__unicode_decode_error(raw_bytes, expected_text):
     assert font.encoding == "utf-16-be"
 
     identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-    text, is_str_operands, *_ = get_text_operands(
+    text_units, is_str_operands, *_ = get_text_operands(
         [raw_bytes], identity, identity, font, (0, 90, 180, 270)
     )
 
-    assert text == expected_text
+    assert "".join(text_units) == expected_text
     assert is_str_operands is False
 
 
@@ -1836,15 +1836,14 @@ def test_layout_mode_debug_path(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "rtl_dir", "text_operands", "character_map", "expected", "expected_visited"),
+    ("text", "rtl_dir", "text_units", "expected", "expected_visited"),
     [
-        pytest.param("", False, "abc", {}, ("abc", False, ""), [], id="left-to-right"),
-        pytest.param("", False, "\u05d0\u05d1\u05d2", {}, ("\u05d2\u05d1\u05d0", True, ""), [""], id="right-to-left"),
+        pytest.param("", False, list("abc"), ("abc", False, ""), [], id="left-to-right"),
+        pytest.param("", False, list("\u05d0\u05d1\u05d2"), ("\u05d2\u05d1\u05d0", True, ""), [""], id="right-to-left"),
         pytest.param(
             "x",
             False,
-            "ab \u05d0\u05d1, cd",
-            {},
+            list("ab \u05d0\u05d1, cd"),
             ("cd", False, "xab  ,\u05d1\u05d0"),
             ["xab ", " ,\u05d1\u05d0"],
             id="direction-changes",
@@ -1852,20 +1851,18 @@ def test_layout_mode_debug_path(tmp_path: Path) -> None:
         pytest.param(
             "\u05d0",
             True,
-            "\x01\u05d1.",
-            {"\x01": "XY"},
+            ["XY", "\u05d1", "."],
             (".\u05d1XY\u05d0", True, ""),
             [],
-            id="byte-sequence-in-right-to-left-run",
+            id="multi-character-unit-in-right-to-left-run",
         ),
     ],
 )
-def test_get_display_str(text, rtl_dir, text_operands, character_map, expected, expected_visited):
+def test_get_display_str(text, rtl_dir, text_units, expected, expected_visited):
     visited = []
-    font = Font(name="Test", encoding="charmap", character_map=character_map)
 
     result = get_display_str(
-        text, [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0], None, font, text_operands, 12, rtl_dir,
+        text, [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0], None, text_units, 12, rtl_dir,
         lambda visited_text, *_: visited.append(visited_text),
     )
 

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import codecs
 import math
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, cast
 
 from pypdf.generic import (
     ArrayObject,
@@ -107,6 +108,36 @@ class FontDescriptor:
             font_descriptor_resource[NameObject("/FontFile2")] = self.font_file
 
         return font_descriptor_resource
+
+
+class DecodedText(NamedTuple):
+    """
+    A string operand of a text-showing operator, decoded with a font.
+
+    Attributes:
+        codes: The character codes, one character per code, as used as key for
+            the glyph widths: ``chr(code)`` for a simple font, and the character
+            the code decodes to for a font with a named (multi-byte) encoding.
+        text_units: The Unicode text of the string after applying the font
+            encoding and the /ToUnicode map, as one unit per character the
+            font encoding gives. A unit that /ToUnicode maps to several
+            characters, like a ligature, stays one unit.
+        code_count: The number of character codes. Character spacing applies
+            to each of them (ISO 32000-2:2020, 9.3.2).
+        space_code_count: The number of single-byte codes 32. Word spacing
+            applies to each of them (ISO 32000-2:2020, 9.3.3).
+
+    """
+
+    codes: str
+    text_units: list[str]
+    code_count: int
+    space_code_count: int
+
+    @property
+    def text(self) -> str:
+        """The Unicode text of the string."""
+        return "".join(self.text_units)
 
 
 @dataclass(frozen=True)
@@ -1012,10 +1043,75 @@ class Font:
         return font_resource_ref
 
     def get_text_width(self, text: str = "") -> float:
-        """Sum of character widths specified in PDF font for the supplied text."""
+        """
+        Sum of character widths specified in PDF font for the supplied text.
+
+        Text extraction uses get_advance_width() instead.
+        """
         return sum(
             [self.character_widths.get(char, self.character_widths["default"]) for char in text], 0.0
         )
+
+    def decode(self, data: bytes) -> DecodedText:
+        """
+        Decode a string operand of a text-showing operator.
+
+        The font encoding is applied first, then the /ToUnicode map.
+
+        Args:
+            data: The bytes of the string operand.
+
+        Returns:
+            The character codes, the Unicode text and the code counts, see DecodedText.
+
+        """
+        encoding = self.encoding
+        if isinstance(encoding, dict):  # Simple font: one byte per code
+            codes = "".join(map(chr, data))
+            encoded_text = "".join(encoding.get(code, chr(code)) for code in data)
+            code_count, space_code_count = len(data), data.count(b" ")
+        else:  # Named encoding
+            try:
+                codes = data.decode(encoding, "surrogatepass")
+            except UnicodeDecodeError:
+                # Fallback for odd byte counts or unmapped 16-bit GIDs/CIDs
+                codes = data.decode(encoding, "replace")
+            encoded_text = codes
+            if codecs.lookup(encoding).name == "utf-16-be":
+                # Two bytes per code. Counting the decoded characters instead would
+                # merge two codes forming a surrogate pair into one character.
+                code_count, space_code_count = len(data) // 2, 0
+            else:
+                # Multi-byte encodings like Shift-JIS decode one character per code and
+                # keep the ASCII range as single-byte codes.
+                code_count, space_code_count = len(codes), codes.count(" ")
+        character_map = self.character_map
+        text_units = [character_map.get(character, character) for character in encoded_text]
+        return DecodedText(codes, text_units, code_count, space_code_count)
+
+    def get_advance_width(self, codes: str) -> float:
+        """
+        Sum of the glyph widths of shown character codes, in thousandths of a text space unit.
+
+        Unlike get_text_width(), the space character of the font counts with ``space_width``.
+        That is its glyph width, an approximation if the font gives it no width, or the
+        ``space_width`` passed to ``PageObject.extract_text()``.
+
+        Args:
+            codes: The codes of DecodedText, or a text string operand as it is.
+
+        Returns:
+            The sum of the glyph widths, without character spacing, word spacing and scaling.
+
+        """
+        character_widths = self.character_widths
+        default_width = character_widths["default"]
+        space_char = self.space_char
+        space_width = self.space_width
+        width = 0.0
+        for code in codes:
+            width += space_width if code == space_char else character_widths.get(code, default_width)
+        return width
 
     def can_encode(self, text: str) -> bool:
         """Check whether the font is able to encode a text string."""

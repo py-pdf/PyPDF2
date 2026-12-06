@@ -4,14 +4,13 @@ Code related to text extraction.
 Some parts are still in _page.py. In doubt, they will stay there.
 """
 
-import codecs
 import math
 import re
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from .._utils import RTL_CHARACTER_RANGES, is_char_neutral, is_char_rtl
-from ..generic import ContentStream, DictionaryObject, TextStringObject, encode_pdfdocencoding
+from ..generic import ContentStream, DictionaryObject, TextStringObject
 from ..generic._font import Font
 
 CUSTOM_RTL_MIN: str = ""
@@ -202,87 +201,51 @@ def crlf_space_check(  # noqa: PLR0913, PLR0917
     return text, output, cm_prev, tm_prev, line_span
 
 
-def _count_codes(operand: str | bytes, text: str, font: Font) -> tuple[int, int]:
-    """
-    Count the character codes of a shown string and the single-byte codes 32 in it.
-
-    Character spacing applies to every character code and word spacing only to
-    the single-byte code 32 (Section 9.3.3 of the PDF 2.0 specification).
-
-    Args:
-        operand: The string operand as found in the content stream.
-        text: The operand decoded with the font encoding.
-        font: The font used to show the string.
-
-    Returns:
-        The number of character codes and the number of single-byte codes 32.
-
-    """
-    if isinstance(operand, str):
-        if not isinstance(operand, TextStringObject):
-            # The " " that process_tj_offset adds for a gap in a TJ array: no code was shown.
-            return 0, 0
-        # A content stream that was not parsed as bytes, like one changed by a PdfWriter,
-        # has text strings. Count the codes of the bytes they were read from.
-        operand = operand.get_original_bytes()
-    if isinstance(font.encoding, dict):  # Simple font, one byte per code.
-        return len(operand), operand.count(b" ")
-    if codecs.lookup(font.encoding).name == "utf-16-be":
-        # Two bytes per code. Counting the decoded characters instead would
-        # merge two codes forming a surrogate pair into one character.
-        return len(operand) // 2, 0
-    # Multi-byte encodings like Shift-JIS decode one character per code and
-    # keep the ASCII range as single-byte codes.
-    return len(text), text.count(" ")
-
-
 def get_text_operands(
     operands: list[str | TextStringObject],
     cm_matrix: list[float],
     tm_matrix: list[float],
     font: Font,
     orientations: tuple[int, ...]
-) -> tuple[str, bool, float, int, int]:
-    text: str = ""
+) -> tuple[list[str], bool, float, int, int]:
+    """
+    Decode the string operand of a text-showing operator with the font.
+
+    Returns:
+        A tuple (text_units, is_str_operands, widths, glyph_count, space_count).
+        The text units are DecodedText.text_units. A text string operand is not
+        decoded and is a single unit. The widths are in thousandths of a text space
+        unit. Character spacing applies glyph_count times and word spacing
+        space_count times.
+
+    """
+    text_units: list[str] = []
     is_str_operands = False
     widths: float = 0.0
     glyph_count = 0
     space_count = 0
-    width_cache: dict[str, float] = {}
     m = mult(tm_matrix, cm_matrix)
     orientation = orient(m)
-    raw_characters: str = ""
     if orientation in orientations and len(operands) > 0:
-        if isinstance(operands[0], str):
-            text = operands[0]
+        operand = operands[0]
+        if isinstance(operand, str):
+            text_units = [operand]
             is_str_operands = True
+            widths = font.get_advance_width(operand)
+            if isinstance(operand, TextStringObject):
+                # A content stream that was not parsed as bytes, like one changed by a PdfWriter,
+                # has text strings. Count the codes of the bytes they were read from.
+                decoded = font.decode(operand.get_original_bytes())
+                glyph_count, space_count = decoded.code_count, decoded.space_code_count
+            # Otherwise, it is the " " that process_tj_offset adds for a gap in a TJ array:
+            # no code was shown.
         else:
-            text = ""
-            tt: bytes = (
-                encode_pdfdocencoding(operands[0])
-                if isinstance(operands[0], str)
-                else operands[0]
-            )
-            if isinstance(font.encoding, str):  # Apply named encoding
-                try:
-                    text = tt.decode(font.encoding, "surrogatepass")
-                except UnicodeDecodeError:
-                    # Fallback for odd byte counts or unmapped 16-bit GIDs/CIDs
-                    text = tt.decode(font.encoding, "replace")
-            else:  # Apply dict encoding
-                text = "".join(font.encoding.get(x, chr(x)) for x in tt)
-                raw_characters = "".join(chr(byte) for byte in tt)
-        glyph_count, space_count = _count_codes(operands[0], text, font)
-        for char in (raw_characters or text):
-            if char == font.space_char:
-                widths += font.space_width
-            else:
-                if char not in width_cache:
-                    width_cache[char] = font.get_text_width(char)
-                widths += width_cache[char]
+            decoded = font.decode(operand)
+            text_units = decoded.text_units
+            widths = font.get_advance_width(decoded.codes)
+            glyph_count, space_count = decoded.code_count, decoded.space_code_count
 
-    width_cache.clear()
-    return (text, is_str_operands, widths, glyph_count, space_count)
+    return (text_units, is_str_operands, widths, glyph_count, space_count)
 
 
 def get_display_str(
@@ -290,14 +253,13 @@ def get_display_str(
     cm_matrix: list[float],
     tm_matrix: list[float],
     font_resource: DictionaryObject | None,
-    font: Font,
-    text_operands: str,
+    text_units: list[str],
     font_size: float,
     rtl_dir: bool,
     visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None
 ) -> tuple[str, bool, str]:
     """
-    Add the characters of ``text_operands`` to ``text`` in display order.
+    Add the text units of a shown string to ``text`` in display order.
 
     Returns:
         A tuple containing the current text run, its direction, and any text runs completed
@@ -305,10 +267,9 @@ def get_display_str(
 
     """
     # "\u0590 - \u08FF \uFB50 - \uFDFF"
-    characters = [font.character_map.get(raw_character, raw_character) for raw_character in text_operands]
     if not rtl_dir and not (CUSTOM_RTL_MIN and CUSTOM_RTL_MAX):
         # Without a right-to-left character, all characters are appended in order.
-        appended_text = "".join(characters)
+        appended_text = "".join(text_units)
         if RTL_CHARACTER_PATTERN.search(appended_text) is None:
             return text + appended_text, rtl_dir, ""
 
@@ -327,7 +288,7 @@ def get_display_str(
     def get_run_text() -> str:
         return "".join(reversed(run_parts)) if rtl_dir else "".join(run_parts)
 
-    for x in characters:
+    for x in text_units:
         # Test whether x is a sequence of bytes; ex: habibi.pdf
         if len(x) == 1:
             if x not in neutral_cache:
