@@ -123,6 +123,33 @@ def test_converter_date():
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2024-01-02T14:35:20", datetime(2024, 1, 2, 14, 35, 20)),
+        ("2024-01-02T14:35:20.123", datetime(2024, 1, 2, 14, 35, 20, 123000)),
+        ("2024-01-02T14:35", datetime(2024, 1, 2, 14, 35, 0)),
+    ],
+)
+def test_converter_date_without_timezone(value: str, expected: datetime) -> None:
+    """ISO 8601 timestamps without a timezone suffix keep their time component."""
+    assert pypdf.xmp._converter_date(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-01-02T03:04:05x123Z",
+        "2024-01-02T03:04:05:12Z",
+        "2024-01-02garbage",
+    ],
+)
+def test_converter_date_invalid_formats(value: str) -> None:
+    """Malformed ISO 8601 separators or trailing text raise ValueError."""
+    with pytest.raises(ValueError, match=r"^Invalid date format: "):
+        pypdf.xmp._converter_date(value)
+
+
+@pytest.mark.parametrize(
     ("value", "date_parts"),
     [
         ("0000-01-01T00:00:00Z", (0, 1, 1)),
