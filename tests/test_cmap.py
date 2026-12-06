@@ -380,8 +380,9 @@ def test_get_encoding__encoding_value_is_none():
 
 
 def _type1_font(font_file_data: bytes) -> DictionaryObject:
-    font_file = DecodedStreamObject()
+    font_file = StreamObject()
     font_file.set_data(font_file_data)
+    font_file.update({NameObject("/Length1"): NumberObject(len(font_file_data))})
     font_descriptor = DictionaryObject()
     font_descriptor[NameObject("/FontFile")] = font_file
     ft = DictionaryObject()
@@ -393,7 +394,8 @@ def _type1_font(font_file_data: bytes) -> DictionaryObject:
 def test_get_encoding__type1_font_file_without_encoding():
     # Clear part of the embedded Type1 program has no /Encoding section.
     ft = _type1_font(b"%!PS-AdobeFont\n/FontName /Foo def\neexec\nbinary")
-    assert get_encoding(ft, "Type1", FontDescriptor()) == (
+    font_descriptor = FontDescriptor(**Font._parse_font_descriptor(ft["/FontDescriptor"]))
+    assert get_encoding(ft, "Type1", font_descriptor) == (
         dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True)),
         {}
     )

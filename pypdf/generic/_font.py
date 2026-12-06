@@ -417,10 +417,9 @@ class Font:
             if source_key in font_descriptor_obj:
                 if "font_file" in font_descriptor_kwargs:
                     raise PdfReadError(f"More than one /FontFile found in {font_descriptor_obj}")
-
                 try:
-                    font_file = font_descriptor_obj[source_key].get_object()
-                    font_descriptor_kwargs["font_file"] = font_file
+                    if isinstance(font_file := font_descriptor_obj[source_key].get_object(), StreamObject):
+                        font_descriptor_kwargs["font_file"] = font_file
                 except PdfReadError as exception:
                     logger_warning(
                         "Failed to get %(source_key)r in %(font_descriptor_obj)s: %(error)s",
