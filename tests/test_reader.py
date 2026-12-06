@@ -126,7 +126,6 @@ def test_read_metadata_title_is_utf8():
         assert title == "Microsoft Word - トランスバース社買収電話会議英語Final.docx"
 
 
-@pytest.mark.enable_socket
 def test_read_utf8_text_strings():
     """UTF-8 text strings with a byte order mark, see ISO 32000-2:2020, 7.9.2.2.1."""
     # PDF 2.0 example file provided by the PDF Association under CC BY-SA 4.0.
@@ -720,7 +719,6 @@ def test_get_form(src, expected, expected_get_fields, txt_file_path):
             ]
 
 
-@pytest.mark.enable_socket
 def test_reading_choice_field_without_opt_key():
     """Tests reading a choice field in a PDF without an /Opt key."""
     url = "https://github.com/user-attachments/files/23853677/Musterservicevertrag-HNRAGB_Okt2022-Blanko.pdf"
@@ -1105,7 +1103,6 @@ def test_do_not_get_stuck_on_large_files_without_start_xref():
     assert parse_duration < 60
 
 
-@pytest.mark.enable_socket
 def test_decrypt_when_no_id():
     """
     Decrypt an encrypted file that's missing the 'ID' value in its trailer.
@@ -1237,7 +1234,6 @@ def test_convert_to_int_error():
     assert exc.value.args[0] == "Invalid size in convert_to_int"
 
 
-@pytest.mark.enable_socket
 def test_iss925():
     url = "https://github.com/py-pdf/pypdf/files/8796328/1.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name="iss925.pdf")))
@@ -1299,7 +1295,6 @@ def test_invalid_unicode_stream():
         PdfReader(data)
 
 
-@pytest.mark.enable_socket
 @pytest.mark.skipif(not HAS_AES, reason="No AES algorithm available")
 def test_read_form_416():
     url = "https://github.com/user-attachments/files/31998867/issue_416.pdf"
@@ -1480,7 +1475,6 @@ def test_form_topname_allocation_bounds(compressed, size, cached_generation, exp
     _assert_topname_resources(reader)
 
 
-@pytest.mark.enable_socket
 def test_extract_text_xref_issue_2(caplog):
     # pdf/0264cf510015b2a4b395a15cb23c001e.pdf
     url = "https://github.com/user-attachments/files/18381758/tika-981961.pdf"
@@ -1494,7 +1488,6 @@ def test_extract_text_xref_issue_2(caplog):
     assert normalize_warnings(caplog.text) == msg
 
 
-@pytest.mark.enable_socket
 @pytest.mark.slow
 def test_extract_text_xref_issue_3(caplog):
     # pdf/0264cf510015b2a4b395a15cb23c001e.pdf
@@ -1508,7 +1501,6 @@ def test_extract_text_xref_issue_3(caplog):
     assert normalize_warnings(caplog.text) == msg
 
 
-@pytest.mark.enable_socket
 def test_extract_text_pdf15():
     # pdf/0264cf510015b2a4b395a15cb23c001e.pdf
     url = "https://github.com/user-attachments/files/18381751/tika-976030.pdf"
@@ -1517,7 +1509,6 @@ def test_extract_text_pdf15():
         page.extract_text()
 
 
-@pytest.mark.enable_socket
 def test_extract_text_xref_table_21_bytes_clrf():
     # pdf/0264cf510015b2a4b395a15cb23c001e.pdf
     url = "https://github.com/user-attachments/files/18381723/tika-956939.pdf"
@@ -1526,7 +1517,6 @@ def test_extract_text_xref_table_21_bytes_clrf():
         page.extract_text()
 
 
-@pytest.mark.enable_socket
 def test_get_fields():
     url = "https://github.com/user-attachments/files/18381747/tika-972486.pdf"
     name = "tika-972486.pdf"
@@ -1539,7 +1529,6 @@ def test_get_fields():
     )
 
 
-@pytest.mark.enable_socket
 def test_get_full_qualified_fields():
     url = "https://github.com/py-pdf/pypdf/files/10142389/fields_with_dots.pdf"
     name = "fields_with_dots.pdf"
@@ -1559,7 +1548,6 @@ def test_get_full_qualified_fields():
     assert fields["customer.name"]["/T"] == "name"
 
 
-@pytest.mark.enable_socket
 @pytest.mark.filterwarnings("ignore::pypdf.errors.PdfReadWarning")
 def test_get_fields_read_else_block():
     # covers also issue 1089
@@ -1568,7 +1556,6 @@ def test_get_fields_read_else_block():
     PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
 
 
-@pytest.mark.enable_socket
 def test_get_fields_read_else_block2():
     url = "https://github.com/user-attachments/files/18381689/tika-914902.pdf"
     name = "tika-914902.pdf"
@@ -1577,7 +1564,6 @@ def test_get_fields_read_else_block2():
     assert fields is None
 
 
-@pytest.mark.enable_socket
 @pytest.mark.filterwarnings("ignore::pypdf.errors.PdfReadWarning")
 def test_get_fields_read_else_block3():
     url = "https://github.com/user-attachments/files/18381726/tika-957721.pdf"
@@ -1585,7 +1571,6 @@ def test_get_fields_read_else_block3():
     PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
 
 
-@pytest.mark.enable_socket
 def test_metadata_is_none():
     url = "https://github.com/user-attachments/files/18381735/tika-963692.pdf"
     name = "tika-963692.pdf"
@@ -1593,7 +1578,6 @@ def test_metadata_is_none():
     assert reader.metadata is None
 
 
-@pytest.mark.enable_socket
 def test_get_fields_read_write_report(txt_file_path):
     url = "https://github.com/user-attachments/files/18381683/tika-909655.pdf"
     name = "tika-909655.pdf"
@@ -1615,7 +1599,6 @@ def test_xfa(src):
     assert reader.xfa is None
 
 
-@pytest.mark.enable_socket
 def test_xfa_non_empty():
     url = "https://github.com/user-attachments/files/18381713/tika-942050.pdf"
     name = "tika-942050.pdf"
@@ -1643,13 +1626,11 @@ def test_header(src, pdf_header):
     assert reader.pdf_header == pdf_header
 
 
-@pytest.mark.enable_socket
 def test_outline_color():
     reader = PdfReader(BytesIO(get_data_from_url(name="tika-924546.pdf")))
     assert reader.outline[0].color == [0, 0, 1]
 
 
-@pytest.mark.enable_socket
 def test_outline_font_format():
     reader = PdfReader(BytesIO(get_data_from_url(name="tika-924546.pdf")))
     assert reader.outline[0].font_format == 2
@@ -1774,7 +1755,6 @@ def test_outline_missing_title(caplog):
     assert reader.outline[0]["/Title"] == ""
 
 
-@pytest.mark.enable_socket
 @pytest.mark.parametrize(
     ("url", "name"),
     [
@@ -1797,7 +1777,6 @@ def test_named_destination(url, name):
     assert len(reader.named_destinations) > 0
 
 
-@pytest.mark.enable_socket
 def test_outline_with_missing_named_destination():
     url = "https://github.com/user-attachments/files/18381686/tika-913678.pdf"
     name = "tika-913678.pdf"
@@ -1806,7 +1785,6 @@ def test_outline_with_missing_named_destination():
     assert reader.outline[1][0].title.startswith("Report for 2002AZ3B: Microbial")
 
 
-@pytest.mark.enable_socket
 def test_outline_with_empty_action():
     url = "https://github.com/user-attachments/files/18381697/tika-924546.pdf"
     name = "tika-924546.pdf"
@@ -1923,7 +1901,6 @@ def test_writer__clone_from__non_array_id_raises():
         PdfWriter(clone_from=reader)
 
 
-@pytest.mark.enable_socket
 def test_pdfreader_multiple_definitions(caplog):
     """iss325"""
     url = "https://github.com/py-pdf/pypdf/files/9176644/multipledefs.pdf"
@@ -1949,7 +1926,6 @@ def test_get_page_number_by_indirect():
     reader._get_page_number_by_indirect(1)
 
 
-@pytest.mark.enable_socket
 def test_corrupted_xref_table():
     # issue #1292
     url = "https://github.com/py-pdf/pypdf/files/9444747/BreezeManual.orig.pdf"
@@ -1962,7 +1938,6 @@ def test_corrupted_xref_table():
     reader.pages[0].extract_text()
 
 
-@pytest.mark.enable_socket
 def test_reader(caplog):
     # iss #1273
     url = "https://github.com/py-pdf/pypdf/files/9464742/shiv_resume.pdf"
@@ -1978,7 +1953,6 @@ def test_reader(caplog):
     assert caplog.text == ""
 
 
-@pytest.mark.enable_socket
 def test_zeroing_xref():
     # iss #328
     url = (
@@ -1990,7 +1964,6 @@ def test_zeroing_xref():
     len(reader.pages)
 
 
-@pytest.mark.enable_socket
 def test_thread():
     url = (
         "https://github.com/py-pdf/pypdf/files/9066120/"
@@ -2006,7 +1979,6 @@ def test_thread():
     assert len(reader.threads) >= 1
 
 
-@pytest.mark.enable_socket
 def test_build_outline_item(caplog):
     url = "https://github.com/py-pdf/pypdf/files/9464742/shiv_resume.pdf"
     name = "shiv_resume.pdf"
@@ -2058,7 +2030,6 @@ def test_page_labels(src, page_labels):
     assert PdfReader(src).page_labels[:max_indices] == page_labels[:max_indices]
 
 
-@pytest.mark.enable_socket
 def test_iss1559():
     url = "https://github.com/py-pdf/pypdf/files/10441992/default.pdf"
     name = "iss1559.pdf"
@@ -2067,7 +2038,6 @@ def test_iss1559():
         p.extract_text()
 
 
-@pytest.mark.enable_socket
 def test_iss1652():
     # test of an annotation(link) directly stored in the /Annots in the page
     url = "https://github.com/py-pdf/pypdf/files/10818844/tt.pdf"
@@ -2076,7 +2046,6 @@ def test_iss1652():
     reader.named_destinations
 
 
-@pytest.mark.enable_socket
 def test_iss1689():
     url = "https://github.com/py-pdf/pypdf/files/10948283/error_file_without_data.pdf"
     name = "iss1689.pdf"
@@ -2084,7 +2053,6 @@ def test_iss1689():
     reader.pages[0]
 
 
-@pytest.mark.enable_socket
 def test_iss1710():
     url = "https://github.com/py-pdf/pypdf/files/15234776/irbookonlinereading.pdf"
     name = "irbookonlinereading.pdf"
@@ -2126,7 +2094,6 @@ def test_broken_file_header():
     PdfReader(io.BytesIO(pdf_data))
 
 
-@pytest.mark.enable_socket
 def test_iss1756():
     url = "https://github.com/py-pdf/pypdf/files/11105591/641-Attachment-B-Pediatric-Cardiac-Arrest-8-1-2019.pdf"
     name = "iss1756.pdf"
@@ -2135,7 +2102,6 @@ def test_iss1756():
     # removed to cope with missing cryptodome during commit check : len(reader.pages)
 
 
-@pytest.mark.enable_socket
 @pytest.mark.timeout(30)
 def test_iss1825():
     url = "https://github.com/py-pdf/pypdf/files/11367871/MiFO_LFO_FEIS_NOA_Published.3.pdf"
@@ -2145,7 +2111,6 @@ def test_iss1825():
     page.extract_text()
 
 
-@pytest.mark.enable_socket
 def test_iss2082():
     url = "https://github.com/py-pdf/pypdf/files/12317939/test.pdf"
     name = "iss2082.pdf"
@@ -2159,7 +2124,6 @@ def test_iss2082():
         reader = PdfReader(BytesIO(bb))
 
 
-@pytest.mark.enable_socket
 def test_issue_140():
     url = "https://github.com/py-pdf/pypdf/files/12168578/bad_pdf_example.pdf"
     name = "issue-140.pdf"
@@ -2168,7 +2132,6 @@ def test_issue_140():
     assert len(reader.pages) == 54
 
 
-@pytest.mark.enable_socket
 def test_xyz_with_missing_param():
     """Cf #2236"""
     url = "https://github.com/py-pdf/pypdf/files/12795356/tt1.pdf"
@@ -2180,7 +2143,6 @@ def test_xyz_with_missing_param():
     assert reader.outline[0]["/Top"] == 0
 
 
-@pytest.mark.enable_socket
 def test_corrupted_xref():
     url = "https://github.com/py-pdf/pypdf/files/14628314/iss2516.pdf"
     name = "iss2516.pdf"
@@ -2188,7 +2150,6 @@ def test_corrupted_xref():
     assert reader.root_object["/Type"] == "/Catalog"
 
 
-@pytest.mark.enable_socket
 def test_truncated_xref(caplog):
     url = "https://github.com/py-pdf/pypdf/files/14843553/002-trivial-libre-office-writer-broken.pdf"
     name = "iss2575.pdf"
@@ -2196,7 +2157,6 @@ def test_truncated_xref(caplog):
     assert "Invalid/Truncated xref table. Rebuilding it." in caplog.text
 
 
-@pytest.mark.enable_socket
 def test_damaged_pdf():
     url = "https://github.com/py-pdf/pypdf/files/15186107/malformed_pdf.pdf"
     name = "malformed_pdf.pdf"
@@ -2210,7 +2170,6 @@ def test_damaged_pdf():
     )
 
 
-@pytest.mark.enable_socket
 @pytest.mark.timeout(10)
 def test_looping_form(caplog):
     """Cf iss 2643"""
@@ -2272,7 +2231,6 @@ def test_context_manager_with_stream():
     assert not pdf_stream.closed
 
 
-@pytest.mark.enable_socket
 @pytest.mark.timeout(10)
 def test_iss2761():
     url = "https://github.com/user-attachments/files/16312198/crash-b26d05712a29b241ac6f9dc7fff57428ba2d1a04.pdf"
@@ -2282,7 +2240,6 @@ def test_iss2761():
         reader.pages[0].extract_text()
 
 
-@pytest.mark.enable_socket
 def test_iss2817():
     """Test for rebuilding Xref_ObjStm"""
     url = "https://github.com/user-attachments/files/16764070/crash-7e1356f1179b4198337f282304cb611aea26a199.pdf"
@@ -2294,7 +2251,6 @@ def test_iss2817():
     )
 
 
-@pytest.mark.enable_socket
 def test_truncated_files(caplog):
     """Cf #2853"""
     url = "https://github.com/user-attachments/files/16796095/f5471sm-2.pdf"
@@ -2318,7 +2274,6 @@ def test_truncated_files(caplog):
     assert reader._startxref < 100993
 
 
-@pytest.mark.enable_socket
 def test_comments_in_array(caplog):
     """Cf #2843: this deals with comments"""
     url = "https://github.com/user-attachments/files/16992416/crash-2347912aa2a6f0fab5df4ebc8a424735d5d0d128.pdf"
@@ -2333,7 +2288,6 @@ def test_comments_in_array(caplog):
         reader.pages[0]
 
 
-@pytest.mark.enable_socket
 def test_space_in_names_to_continue_processing(caplog):
     """
     This deals with space not encoded in names inducing errors.
@@ -2379,7 +2333,6 @@ def test_space_in_names_to_continue_processing(caplog):
         obj = reader.get_object(70)
 
 
-@pytest.mark.enable_socket
 def test_unbalanced_brackets_in_dictionary_object(caplog):
     """Cf #2877"""
     url = "https://github.com/user-attachments/files/17162634/7f40cb209fb97d1782bffcefc5e7be40.pdf"
@@ -2388,7 +2341,6 @@ def test_unbalanced_brackets_in_dictionary_object(caplog):
     assert len(reader.pages) == 43  # note:  /Count = 46 but 3 kids are None
 
 
-@pytest.mark.enable_socket
 def test_repair_root(caplog):
     """Cf #2877"""
     url = "https://github.com/user-attachments/files/17162216/crash-6620e8b1abfe3da639b654595da859b87f985748.pdf"
@@ -2520,7 +2472,6 @@ def test_root_object__not_a_dictionary(caplog, root_body):
     assert "Root found at IndirectObject(4, 0," in caplog.text
 
 
-@pytest.mark.enable_socket
 def test_issue3151(caplog):
     """Tests for #3151"""
     url = "https://github.com/user-attachments/files/18941494/bible.pdf"
@@ -2559,7 +2510,6 @@ def test_negative_startxref_is_treated_as_zero(caplog):
     assert caplog.messages == []
 
 
-@pytest.mark.enable_socket
 def test_issue2886(caplog):
     """Tests for #2886"""
     url = "https://github.com/user-attachments/files/17187711/crash-e8a85d82de01cab5eb44e7993304d8b9d1544970.pdf"
@@ -2573,7 +2523,6 @@ def test_issue2886(caplog):
         _ = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
 
 
-@pytest.mark.enable_socket
 def test_infinite_loop_for_length_value():
     """Tests for #3112"""
     url = "https://github.com/user-attachments/files/19106009/Special.n.15.du.jeudi.22.fevrier.2024.pdf"
@@ -2595,7 +2544,6 @@ def test_trailer_cannot_be_read():
         list(reader.pages)
 
 
-@pytest.mark.enable_socket
 def test_read_pdf15_xref_stream():
     data = get_data_from_url(name="issue-3429.pdf")
 
@@ -2610,7 +2558,6 @@ def test_read_pdf15_xref_stream():
         PdfReader(BytesIO(data_modified))
 
 
-@pytest.mark.enable_socket
 def test_read_standard_xref_table__two_whitespace_characters_between_offset_and_generation():
     """Tests for #3482"""
     url = "https://github.com/user-attachments/files/22591813/helloworld.pdf"
@@ -2660,7 +2607,6 @@ def test_read_standard_xref_table__size_limit() -> None:
         reader._read_standard_xref_table(BytesIO(b"ref\n0 5\n" + b"a" * 100))
 
 
-@pytest.mark.enable_socket
 def test_root_object_recovery_limit(caplog):
     url = "https://github.com/user-attachments/files/24525509/root_object_recovery_limit.pdf"
     name = "root_object_recovery_limit.pdf"
@@ -3962,7 +3908,6 @@ def test_get_object_from_stream__invalid_object_stream(objstm_num, strict_messag
         reader.get_object(4)
 
 
-@pytest.mark.enable_socket
 def test_read_xref__unreadable_xref_stm(caplog: pytest.LogCaptureFixture) -> None:
     """
     A trailer whose /XRefStm points to an unreadable cross-reference stream is read with a warning.
@@ -4017,7 +3962,6 @@ def test_read_xref__prev_pointing_to_nowhere() -> None:
         PdfReader(SAMPLE_ROOT / "017-unreadable-meta-data" / "unreadablemetadata.pdf", strict=True)
 
 
-@pytest.mark.enable_socket
 def test_get_object__expected_object_not_found_with_non_zero_indexed_xref(caplog: pytest.LogCaptureFixture) -> None:
     """
     An object whose cross-reference entry points to another object raises a PdfReadError in strict mode.
@@ -4054,7 +3998,6 @@ def test_decrypt__not_encrypted() -> None:
     reason="An object that a newer cross-reference section marks as free is read from an older section.",
     strict=True,
 )
-@pytest.mark.enable_socket
 def test_get_object__object_deleted_in_incremental_update() -> None:
     """
     An object deleted by an incremental update is read as the null object.
@@ -4167,3 +4110,68 @@ def test_reader_does_not_copy_the_stream() -> None:
     # Without copying, retained memory is a few KB; a getbuffer() copy retains >= len(data),
     # so len(data) // 2 cleanly separates normal overhead from a copied stream.
     assert after - before < len(data) // 2
+
+
+def _build_pdf_with_indirect_bodies(bodies: list) -> BytesIO:
+    """Build a minimal PDF whose objects have the given byte-string bodies."""
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = []
+    for num, body in enumerate(bodies, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (num, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(bodies) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(bodies) + 1,
+        xref,
+    )
+    return BytesIO(bytes(out))
+
+
+def test_object_whose_body_is_an_indirect_reference() -> None:
+    """This test is a regression test for issue #4603."""
+    # Object 4's body is just a reference to object 5.
+    reader = PdfReader(
+        _build_pdf_with_indirect_bodies(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R >>",
+                b"5 0 R",
+                b"<< /ProcSet [/PDF] >>",
+            ]
+        )
+    )
+    assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
+
+    # Multi-hop chains (4 -> 5 -> 6) resolve as well.
+    reader = PdfReader(
+        _build_pdf_with_indirect_bodies(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R >>",
+                b"5 0 R",
+                b"6 0 R",
+                b"<< /ProcSet [/PDF] >>",
+            ]
+        )
+    )
+    assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
+
+    # A self-referencing object raises LimitReachedError instead of recursing forever.
+    reader = PdfReader(
+        _build_pdf_with_indirect_bodies(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R >>",
+                b"4 0 R",
+            ]
+        )
+    )
+    with pytest.raises(LimitReachedError):
+        reader.pages[0]["/Resources"]
+    # The reader remains usable afterwards.
+    assert len(reader.pages) == 1
