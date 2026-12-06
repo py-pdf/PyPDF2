@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## Version 7.3.0, 2026-12-06
+
+### Deprecations (DEP)
+- Deprecate ViewerPreferences.PRINT_SCALING (#4543)
+
+### New Features (ENH)
+- Un-premultiply soft-mask /Matte colors when extracting images (#4506)
+- Mask password field values in generated appearance streams (#4553)
+
+### Performance Improvements (PI)
+- Read hex strings in chunks instead of byte by byte (#4567)
+- Walk shared arrays of name trees only once (#4575)
+- Add a transformation to a page without parsing its content (#4571)
+- Return embedded JPEG images unchanged instead of re-encoding them (#4448)
+- Avoid copying the stream in get_stream_size() and get_stream_data() (#4378)
+
+### Bug Fixes (BUG)
+- Store the reference of a page object given to Destination (#4555)
+- Track the font through q/Q when removing text by font name (#4516)
+- Keep /Indexed images with a CMYK base as PNG (#4550)
+
+[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.2.0...7.3.0)
+
 ## Version 7.2.0, 2026-11-26
 
 ### Security (SEC)
