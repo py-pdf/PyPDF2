@@ -690,7 +690,11 @@ class PdfReader(PdfDocCommon):
                 self._known_objects.remove(current_object)
 
             # override encryption is used for the /Encrypt dictionary
-            if not self._override_encryption and self._encryption is not None:
+            if (
+                not self._override_encryption
+                and self._encryption is not None
+                and retval is not None
+            ):
                 # if we don't have the encryption key:
                 if not self._encryption.is_decrypted():
                     raise FileNotDecryptedError("File has not been decrypted")
