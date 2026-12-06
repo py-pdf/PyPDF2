@@ -10,6 +10,7 @@ from pypdf._cmap import (
     __parse_bfrange__decode,
     _check_token_length,
     _derive_encoding_from_cff_type1_font_file,
+    _derive_encoding_from_type1_font_file,
     _parse_encoding,
     _parse_encoding_from_embedded_font,
     get_encoding,
@@ -234,7 +235,7 @@ def test__derive_encoding_from_type1_font_file():
     """This tests deriving an encoding from an embedded Type1 font and addresses issue #2290"""
     reader = PdfReader(BytesIO(get_data_from_url(name="iss2290.pdf")))
     ft = reader.pages[0]["/Resources"]["/Font"]["/F1"]
-    embedded_encoding = _parse_encoding_from_embedded_font(ft)
+    embedded_encoding = _parse_encoding_from_embedded_font(ft, "Type1", FontDescriptor())
     # The encoding of this font is "/WinAnsiEncoding". Assert that we have
     # correctly derived this encoding from the embedded font.
     win_ansi_encoding = dict(zip(range(256), charset_encoding[ft["/Encoding"]], strict=True))
@@ -408,10 +409,9 @@ def test_get_encoding__type1_font_file_truncated_dup_line():
     - Lines with a non-integer character code; and
     - Valid lines lacking whitespace before the glyph slash (e.g., ``97/a``).
     """
-    ft = _type1_font(
+    encoding = _derive_encoding_from_type1_font_file(
         b"/Encoding 256 array\ndup\ndup 65\ndup 66 /c\ndup 97/a put\ndup 97/a tup\ndup abc/a put\nreadonly def\neexec\n"
     )
-    encoding = _parse_encoding_from_embedded_font(ft)
     assert encoding == {97: "a"}
 
 
@@ -876,13 +876,14 @@ def test__derive_encoding_from_cff_type1_font_file_guards(caplog):
         }
     )
     font_file_stream.update({NameObject("/Subtype"): NameObject("/Type1C")})
-    font_descriptor = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
-    font_dict[NameObject("/FontDescriptor")] = font_descriptor
+    font_descriptor_object = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
+    font_dict[NameObject("/FontDescriptor")] = font_descriptor_object
     # Ensure a warning is logged when fontTools is missing for CFF Type1 font parsing
+    font_descriptor = FontDescriptor(**Font._parse_font_descriptor(font_descriptor_object))
     with mock.patch("pypdf.generic._font.HAS_FONTTOOLS", False):
-        _parse_encoding(font_dict)
+        _parse_encoding(font_dict, "Type1", font_descriptor)
     assert (
-        "fontTools is required to fully parse the encoding of a CFF Type1 font in font dictionary"
+        "fontTools is required to fully parse the encoding of a CFF Type1 font or TrueType font in font dictionary"
         in caplog.text
     )
 
@@ -892,9 +893,9 @@ def test__derive_encoding_from_cff_type1_font_file_guards(caplog):
     # Test raising an exception while parsing font data
     font_file_stream.set_data(b"Corrupt font data")
     font_file_stream.update({NameObject("/Subtype"): NameObject("/Type1C")})
-    font_descriptor = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
-    font_dict[NameObject("/FontDescriptor")] = font_descriptor
-    _parse_encoding(font_dict)
+    font_descriptor_object = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
+    font_dict[NameObject("/FontDescriptor")] = font_descriptor_object
+    _parse_encoding(font_dict, "Type1", font_descriptor)
 
     # Ensure we return early when encoding is a string
     mock_cff_set = mock.MagicMock()
@@ -903,7 +904,7 @@ def test__derive_encoding_from_cff_type1_font_file_guards(caplog):
     mock_cff_set.topDictIndex = [mock_font_str_encoding]
 
     with mock.patch("fontTools.cffLib.CFFFontSet", return_value=mock_cff_set):
-        _parse_encoding(font_dict)
+        _parse_encoding(font_dict, "Type1", font_descriptor)
 
 
 def _generate_font_with_differences(differences: PdfObject) -> DictionaryObject:

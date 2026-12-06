@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Union, cast
 
 from ._codecs import adobe_glyphs, charset_encoding
 from ._utils import logger_error, logger_warning
+from .constants import FontFlags
 from .errors import LimitReachedError, PdfReadError
 from .generic import (
     ArrayObject,
@@ -60,7 +61,7 @@ _predefined_cmap: dict[str, str] = {
 def get_encoding(
     ft: DictionaryObject, sub_type: str, font_descriptor: "FontDescriptor"
 ) -> tuple[str | dict[int, str], dict[Any, Any]]:
-    encoding = _parse_encoding(ft)
+    encoding = _parse_encoding(ft, sub_type, font_descriptor)
     map_dict, int_entry = _parse_to_unicode(ft)
 
     # Apply rule from PDF ref 1.7 §5.9.1, 1st bullet:
@@ -76,7 +77,7 @@ def get_encoding(
 
 
 def _parse_encoding(
-    ft: DictionaryObject
+    ft: DictionaryObject, sub_type: str, font_descriptor: "FontDescriptor"
 ) -> str | dict[int, str]:
     encoding: str | list[str] | dict[int, str] = []
     embedded_font_encoding: dict[int, str] = {}
@@ -87,14 +88,15 @@ def _parse_encoding(
 
     has_no_encoding = is_null_or_none(enc)
     has_no_base_encoding = isinstance(enc, DictionaryObject) and "/BaseEncoding" not in enc
+    is_symbolic_truetype_font = (
+        (font_descriptor.flags & FontFlags.SYMBOLIC) == FontFlags.SYMBOLIC
+        and sub_type == "TrueType"
+    )
 
     # For embedded simple fonts, parse the font programme as a basis, but only when encoding is not defined
     # or when base encoding is absent from an encoding dictionary.
-    if (
-        (has_no_encoding or has_no_base_encoding) and
-        ft.get("/Subtype", "") in {"/Type1", "/TrueType"}
-    ):
-        embedded_font_encoding = _parse_encoding_from_embedded_font(ft)
+    if ((has_no_encoding or has_no_base_encoding) and sub_type == "Type1") or is_symbolic_truetype_font:
+        embedded_font_encoding = _parse_encoding_from_embedded_font(ft, sub_type, font_descriptor)
 
     # When ft["/Encoding"] is absent or cannot be used, use StandardEncoding as a basis, and add
     # what the embedded font file encoding says, if present. See Table 114, PDF Reference 1.7 / 2.0
@@ -503,7 +505,11 @@ def _correct_encoding(
         encoding[character_code] = unicode_code_point
 
 
-def _parse_encoding_from_embedded_font(font_dictionary: DictionaryObject) -> dict[int, str]:
+def _parse_encoding_from_embedded_font(
+        font_dictionary: DictionaryObject,
+        sub_type: str,
+        font_descriptor: "FontDescriptor"
+    ) -> dict[int, str]:
     """
     Derive the encoding from an embedded font program, caching the result on its stream. See Table 126
     about embedded font file organization in the PDF specification 1.7 for details
@@ -513,51 +519,47 @@ def _parse_encoding_from_embedded_font(font_dictionary: DictionaryObject) -> dic
     expensive, so each stream is parsed once and reused until its data changes, which a digest of the data
     detects (a writer may replace the font program). See #4156.
     """
-    if (
-        "/FontDescriptor" not in font_dictionary or
-        not isinstance(font_descriptor := font_dictionary["/FontDescriptor"], DictionaryObject)
-    ):
+    if font_descriptor.font_file is None:
         return {}
 
-    if not any(
-        (font_file := target) in font_descriptor
-        and isinstance(font_file_dict := cast(StreamObject, font_descriptor[font_file]), StreamObject)
-        for target in ("/FontFile", "/FontFile2", "/FontFile3")
-    ):
-        return {}
+    # Detect CFF Type1 font file
+    if sub_type == "Type1" and font_descriptor.font_file.get("/Subtype", None) in {"/Type1C", "/OpenType"}:
+        font_sub_type = "Type1C"
+    else:
+        font_sub_type = sub_type
 
     font_file_handlers = {
         # A normal Type1 font file, can be part of a Type1 or MMType1 font dictionary.
-        "/FontFile": _derive_encoding_from_type1_font_file,
+        "Type1": _derive_encoding_from_type1_font_file,
         # A TrueType font file
-        "/FontFile2": _derive_encoding_from_truetype_font_file,
+        "TrueType": _derive_encoding_from_truetype_font_file,
         # A CFF Type1 font file, as part of a Type1 or MMType1 font dictionary.
-        "/FontFile3": _derive_encoding_from_cff_type1_font_file,
+        "Type1C": _derive_encoding_from_cff_type1_font_file,
     }
-    font_file_processor = font_file_handlers[font_file]
 
+    font_file_processor = font_file_handlers[font_sub_type]
     from .generic._font import HAS_FONTTOOLS  # noqa: PLC0415
-    if font_file == "/FontFile3" and not HAS_FONTTOOLS:
+    if font_sub_type in {"TrueType", "Type1C"} and not HAS_FONTTOOLS:
         logger_warning(
             (
-                "fontTools is required to fully parse the encoding of a CFF Type1 font in font "
-                "dictionary %(font_dictionary)s, but is not installed. Consider installing "
-                "fontTools if you encounter encoding problems."
+                "fontTools is required to fully parse the encoding of a CFF Type1 font or TrueType "
+                "font in font dictionary %(font_dictionary)s, but is not installed. Consider "
+                "installing fontTools if you encounter encoding problems."
             ),
             source=__name__,
             font_dictionary=font_dictionary,
         )
         return {}
 
-    if not (font_file_data := font_file_dict.get_data()):
+    if not (font_file_data := font_descriptor.font_file.get_data()):
         return {}
 
     digest = sha256(font_file_data).digest()
-    cached = font_file_dict._font_file_encoding
+    cached = font_descriptor.font_file._font_file_encoding
     if cached is None or cached.digest != digest:
         cached_encoding = font_file_processor(font_file_data)
         cached = _FontFileEncoding(digest, cached_encoding)
-        font_file_dict._font_file_encoding = cached
+        font_descriptor.font_file._font_file_encoding = cached
     return cached.embedded_font_encoding
 
 
