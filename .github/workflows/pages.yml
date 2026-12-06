@@ -2,7 +2,7 @@ name: Deploy GitHub Pages
 
 on:
   workflow_dispatch:
-  workflow_run:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] -- only the gh-pages branch is checked out; no triggering SHA or code is executed
     workflows:
       - Benchmarking pypdf
     types:
@@ -22,9 +22,9 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      id-token: write
-      pages: write
+      contents: read  # Check out the static gh-pages content.
+      id-token: write  # Authenticate the Pages deployment over OIDC.
+      pages: write  # Publish the uploaded Pages artifact.
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
