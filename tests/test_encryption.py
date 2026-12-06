@@ -15,9 +15,18 @@ import pypdf._crypt_providers._fallback
 from pypdf import PasswordType, PdfReader, PdfWriter, Transformation
 from pypdf._crypt_providers import crypt_provider
 from pypdf._crypt_providers._fallback import _DEPENDENCY_ERROR_STR
-from pypdf._encryption import AlgV5, CryptAES, CryptRC4, EncryptAlgorithm, Encryption, _saslprep
+from pypdf._encryption import AlgV5, CryptAES, CryptFilter, CryptRC4, EncryptAlgorithm, Encryption, _saslprep
 from pypdf.errors import DependencyError, PdfReadError, PdfStreamError, WrongPasswordError
-from pypdf.generic import ByteStringObject, DecodedStreamObject, DictionaryObject, NameObject, NullObject, NumberObject
+from pypdf.generic import (
+    ArrayObject,
+    ByteStringObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NullObject,
+    NumberObject,
+    TextStringObject,
+)
 from tests import RESOURCE_ROOT, SAMPLE_ROOT, get_data_from_url
 
 USE_CRYPTOGRAPHY = crypt_provider[0] == "cryptography"
@@ -584,22 +593,28 @@ def test_aes256_decrypt_does_not_call_md5(monkeypatch):
 
 @pytest.mark.enable_socket
 @pytest.mark.skipif(not HAS_AES, reason="No AES implementation")
-def test_reader__decryption_error_handling(caplog) -> None:
+def test_reader__signature_contents_of_encrypted_document(caplog) -> None:
+    """The signature value is stored unencrypted and read as-is (ISO 32000-2, section 7.6.2)."""
     url = "https://github.com/user-attachments/files/26631168/757.pdf"
     name = "issue3725.pdf"
     data = get_data_from_url(url=url, name=name)
+    contents_pattern = re.compile(rb"/Contents\s*<([0-9A-Fa-f]{64,})>")
+    expected = bytes.fromhex(contents_pattern.search(data)[1].decode())
+    assert expected.startswith(b"\x30\x82")  # DER-encoded CMS signature
 
-    reader = PdfReader(BytesIO(data), strict=False)
+    reader = PdfReader(BytesIO(data), strict=True)
     assert len(reader.pages) == 7
-    assert caplog.messages != []
-    assert re.match(
-        r"^Ignoring padding error: (Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$",
-        caplog.messages[0]
-    )
+    signature = reader.root_object["/Perms"]["/UR3"]
+    assert signature["/Type"] == "/Sig"
+    assert signature["/Contents"] == expected
+    assert caplog.messages == []
 
-    with pytest.raises(PdfStreamError, match=r"^(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"):
-        reader = PdfReader(BytesIO(data), strict=True)
-        _ = list(reader.pages)
+    # The unencrypted /Metadata stream of this file is only readable in non-strict mode.
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(data)))
+    writer.encrypt(user_password="", algorithm="AES-128")
+    output = BytesIO()
+    writer.write(output)
+    assert bytes.fromhex(contents_pattern.search(output.getvalue())[1].decode()) == expected
 
 
 @pytest.mark.parametrize(("password", "expected"), [
@@ -778,6 +793,46 @@ def test_xmp_metadata_with_cleartext_metadata():
     # Cleartext metadata is readable without knowing the password.
     reader = PdfReader(path)
     assert reader.xmp_metadata.stream.get_data().startswith(b"<?xpacket")
+
+
+@pytest.mark.parametrize("signature_type", ["/Sig", "/DocTimeStamp"])
+def test_crypt_filter_keeps_signature_contents(signature_type):
+    """The /Contents of a signature dictionary is neither encrypted nor decrypted (ISO 32000-2, section 7.6.2)."""
+    crypt = CryptRC4(b"secret key")
+    crypt_filter = CryptFilter(crypt, crypt, crypt)
+    signature_value = b"\x30\x82signature value"
+    field = DictionaryObject(
+        {
+            NameObject("/V"): DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject(signature_type),
+                    NameObject("/Contents"): ByteStringObject(signature_value),
+                    NameObject("/Name"): TextStringObject("Signer"),
+                }
+            ),
+            # The /Contents of other dictionaries, like the text of an annotation, stay encrypted.
+            NameObject("/Kids"): ArrayObject(
+                [
+                    DictionaryObject(
+                        {
+                            NameObject("/Type"): NameObject("/Annot"),
+                            NameObject("/Contents"): TextStringObject("Annotation text"),
+                        }
+                    )
+                ]
+            ),
+        }
+    )
+
+    encrypted = crypt_filter.encrypt_object(field)
+    assert encrypted["/V"]["/Contents"] == signature_value
+    assert encrypted["/V"]["/Name"] == crypt.encrypt(b"Signer")
+    assert encrypted["/Kids"][0]["/Contents"] == crypt.encrypt(b"Annotation text")
+
+    decrypted = crypt_filter.decrypt_object(encrypted)
+    assert decrypted["/V"]["/Contents"] == signature_value
+    assert decrypted["/V"]["/Name"] == "Signer"
+    assert decrypted["/Kids"][0]["/Contents"] == "Annotation text"
 
 
 def _read_mutated_pdf(name: str, replacements: list[tuple[bytes, bytes]]) -> BytesIO:
