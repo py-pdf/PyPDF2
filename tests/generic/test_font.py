@@ -742,3 +742,32 @@ def test_simple_font_space_char_with_tounicode_cmap() -> None:
     })
     font = Font.from_font_resource(font_resource)
     assert font.space_char == "%"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "data", "expected"),
+    [
+        pytest.param(
+            {65: "A", 66: "ß"}, b"AB", ("AB", "Aß"), id="simple-font-codes-differ-from-text"
+        ),
+        pytest.param({}, b"A\x01", ("A\x01", "A\x01"), id="simple-font-code-without-encoding-entry"),
+        pytest.param("utf-16-be", b"\x4e\x2d\x65\x87", ("中文",) * 2, id="two-byte-codes"),
+        pytest.param(
+            "utf-16-be", b"\xd8\x00\xdc\x00", ("\U00010000",) * 2, id="two-byte-codes-forming-a-surrogate-pair"
+        ),
+        pytest.param("utf-16-be", b"\x4e\x2d\x41", ("中�",) * 2, id="odd-byte-count"),
+        pytest.param("cp932", b"\x82\xa0 A", ("あ A",) * 2, id="mixed-single-and-two-byte-codes"),
+    ],
+)
+def test_font_decode(encoding: str | dict[int, str], data: bytes, expected: tuple[str, str]) -> None:
+    """
+    A shown string is split into character codes and decoded with the encoding.
+
+    The codes are the keys of the glyph widths, the decoded text is the input
+    of the /ToUnicode map. They differ for a simple font whose encoding maps a
+    code to another character. ISO 32000-2:2020, 9.6.5 (simple fonts) and
+    9.7.5 (CMaps of composite fonts).
+    """
+    font = Font(name="Test", encoding=encoding)
+
+    assert font.decode(data) == expected

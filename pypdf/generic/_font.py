@@ -1017,6 +1017,31 @@ class Font:
             [self.character_widths.get(char, self.character_widths["default"]) for char in text], 0.0
         )
 
+    def decode(self, data: bytes) -> tuple[str, str]:
+        """
+        Apply the font encoding to the bytes of a shown string.
+
+        Text extraction calls this in plain and layout mode.
+
+        Args:
+            data: The string operand of a text-showing operator.
+
+        Returns:
+            A tuple (codes, text). The codes have one character per character
+            code; they are the keys of character_widths. The text is what the
+            font encoding gives, before the /ToUnicode map is applied.
+
+        """
+        if isinstance(self.encoding, dict):  # Simple font: one byte per code
+            codes = "".join(map(chr, data))
+            return codes, "".join(self.encoding.get(code, chr(code)) for code in data)
+        try:
+            codes = data.decode(self.encoding, "surrogatepass")
+        except UnicodeDecodeError:
+            # Fallback for odd byte counts or unmapped 16-bit GIDs/CIDs
+            codes = data.decode(self.encoding, "replace")
+        return codes, codes
+
     def can_encode(self, text: str) -> bool:
         """Check whether the font is able to encode a text string."""
         if self.character_map:

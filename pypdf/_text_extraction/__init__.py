@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from .._utils import RTL_CHARACTER_RANGES, is_char_neutral, is_char_rtl
-from ..generic import ContentStream, DictionaryObject, TextStringObject, encode_pdfdocencoding
+from ..generic import ContentStream, DictionaryObject, TextStringObject
 from ..generic._font import Font
 
 CUSTOM_RTL_MIN: str = ""
@@ -257,21 +257,7 @@ def get_text_operands(
             text = operands[0]
             is_str_operands = True
         else:
-            text = ""
-            tt: bytes = (
-                encode_pdfdocencoding(operands[0])
-                if isinstance(operands[0], str)
-                else operands[0]
-            )
-            if isinstance(font.encoding, str):  # Apply named encoding
-                try:
-                    text = tt.decode(font.encoding, "surrogatepass")
-                except UnicodeDecodeError:
-                    # Fallback for odd byte counts or unmapped 16-bit GIDs/CIDs
-                    text = tt.decode(font.encoding, "replace")
-            else:  # Apply dict encoding
-                text = "".join(font.encoding.get(x, chr(x)) for x in tt)
-                raw_characters = "".join(chr(byte) for byte in tt)
+            raw_characters, text = font.decode(operands[0])
         glyph_count, space_count = _count_codes(operands[0], text, font)
         for char in (raw_characters or text):
             if char == font.space_char:
