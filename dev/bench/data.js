@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796556994224,
+  "lastUpdate": 1796557147575,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -185401,6 +185401,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.024122013436904302",
             "extra": "mean: 529.9193647999914 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "info@martin-thoma.de",
+            "name": "Martin Thoma",
+            "username": "MartinThoma"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7fda1c9f548c6812f9c9f364e49ad5944780446b",
+          "message": "MAINT: Decode shown strings in one place for plain and layout mode (#4599)\n\nText extraction turns the bytes of a shown string into character codes\nand text with the font encoding. Plain mode (get_text_operands()) and\nlayout mode (TextStateParams) each had their own copy of this code, so\nevery fix to it had to be made twice.\n\n## The Problem\n\nThe two copies have already needed the same fix three times:\n\n- #4116 changed layout mode to key the glyph widths by the character\n  codes instead of the decoded text. Plain mode had the same bug until\n  #4124 fixed it there nine days later.\n- #4116 and #4124 each changed one mode to decode simple fonts with chr()\n  instead of bytes.decode(), so that they cannot raise\n  UnicodeDecodeError.\n- #4236 changed the fallback for odd byte counts to \"replace\" in both\n  copies. Its plain-mode test mirrors an existing layout-mode test.\n\nA fix made in only one copy leaves plain and layout mode extracting\ndifferent text from the same PDF.\n\n## The Solution\n\nFont.decode() applies the font encoding and returns the character codes\nand the text before /ToUnicode. Both modes call it, so a future fix to\nthe decoding is made once and applies to both modes.\n\nEverything after the decoding stays where it was: the width loop, the\ncode counting and the /ToUnicode lookup. This also removes an\nunreachable encode_pdfdocencoding() call from get_text_operands().\n\n## Benchmark\n\nTime per shown string in microseconds, best of 3:\n\n| Font      | Bytes | Mode   |   main |     PR | Speedup |\n|-----------|------:|--------|-------:|-------:|--------:|\n| Simple    |    40 | plain  |  20.25 |  18.88 |   1.07× |\n| Simple    |    40 | layout |  38.13 |  36.30 |   1.05× |\n| Simple    |  1000 | plain  | 312.05 | 279.93 |   1.11× |\n| Simple    |  1000 | layout | 683.95 | 636.51 |   1.07× |\n| UTF-16-BE |    40 | plain  |   8.19 |   7.97 |   1.03× |\n| UTF-16-BE |    40 | layout |  26.05 |  25.55 |   1.02× |\n| UTF-16-BE |  1000 | plain  | 105.65 | 103.35 |   1.02× |\n| UTF-16-BE |  1000 | layout | 375.82 | 376.91 |   1.00× |\n\nSimple fonts get slightly faster because the codes are now built with\nmap(chr, data) instead of a generator expression, which saves about\n20 µs per 1000 bytes. The extract_text() CPU\ntime for the first 30 pages of 120 PDFs from resources/ and sample-files/\nstays the same (best of 7: plain 5.66 s → 5.54 s, layout 5.94 s → 5.91 s).\n\nCreated via:\n\n    import timeit\n\n    from pypdf._text_extraction import get_text_operands\n    from pypdf._text_extraction._layout_mode._text_state_params import TextStateParams\n    from pypdf.generic._font import Font\n\n    simple = Font(name=\"T\", encoding={i: chr(i) for i in range(256)},\n                  character_widths={\"A\": 600, \"default\": 500}, space_width=250)\n    cid = Font(name=\"T\", encoding=\"utf-16-be\",\n               character_widths={\"default\": 1000}, space_width=250)\n    identity = [1, 0, 0, 1, 0, 0]\n    for size in (40, 1000):\n        for font, data in (\n            (simple, b\"Hello World \" * (size // 12) + b\"A\" * (size % 12)),\n            (cid, \"中\".encode(\"utf-16-be\") * (size // 2)),\n        ):\n            n = 200_000 // size\n            plain = lambda: get_text_operands([data], identity, identity, font, (0,))\n            layout = lambda: TextStateParams(data, font, 12)\n            for run in (plain, layout):\n                print(min(timeit.repeat(run, number=n, repeat=3)) / n * 1e6)\n\n## Behavior\n\nWhat stays the same:\n\n- The extracted text: plain, layout and visitor_text output are identical\n  to main for the first 30 pages of 444 PDFs from resources/,\n  sample-files/ and the test PDF cache (11,274 results).\n- The signatures of get_text_operands(), get_display_str() and\n  TextStateParams.\n\nWhat changed:\n\n- Nothing\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T12:35:04+01:00",
+          "tree_id": "170bfb53a8a9cd504cbef5ceb2c3bbc1ceba6d7a",
+          "url": "https://github.com/py-pdf/pypdf/commit/7fda1c9f548c6812f9c9f364e49ad5944780446b"
+        },
+        "date": 1796557133345,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 48.562454607217646,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011122034959366676",
+            "extra": "mean: 20.592039839999643 msec\nrounds: 50"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 37.74256728268772,
+            "unit": "iter/sec",
+            "range": "stddev: 0.007150589079267648",
+            "extra": "mean: 26.495282965520307 msec\nrounds: 29"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.4842789700032346,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02709237626102925",
+            "extra": "mean: 673.7277966000022 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 43.403049776060925,
+            "unit": "iter/sec",
+            "range": "stddev: 0.014801643305596905",
+            "extra": "mean: 23.039855612901025 msec\nrounds: 62"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.29185128706530533,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02990143328497025",
+            "extra": "mean: 3.4264025698000014 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.4918744241939015,
+            "unit": "iter/sec",
+            "range": "stddev: 0.06324438619738106",
+            "extra": "mean: 670.2977032000035 msec\nrounds: 5"
           }
         ]
       }
