@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796492585395,
+  "lastUpdate": 1796555528289,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -134975,6 +134975,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.043152055274851275",
             "extra": "mean: 355.8975979999957 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "info@martin-thoma.de",
+            "name": "Martin Thoma",
+            "username": "MartinThoma"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e630ba134d47c5cad2c24c8ecc1276656ab801f2",
+          "message": "TST: Write test output files to tmp_path (#4596)\n\ntest_popup, test_mark_location and three image extraction tests wrote\nfiles with fixed names into the current working directory and deleted\nthem at the end. The image extraction tests share the directory\nextracted-images/ and can produce images with the same names. With\npytest -n auto, one test could delete a file between another test's\nexists() check and its unlink(), and that test failed with\nFileNotFoundError. Two test runs in the same checkout could collide in\nthe same way on the files of test_popup and test_mark_location. A test\nthat failed also left its files behind.\n\nThe tests now write to tmp_path, which pytest creates for each test and\ncleans up. test_mark_location now also checks that it created its file.\nFor manual inspection, test_popup and the image extraction tests keep a\ncommented-out line that writes to a git-ignored path in the repository\ninstead.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T12:10:37+01:00",
+          "tree_id": "e12cf72bfc78164f73916fa07c3f57a98b78298f",
+          "url": "https://github.com/py-pdf/pypdf/commit/e630ba134d47c5cad2c24c8ecc1276656ab801f2"
+        },
+        "date": 1796555517718,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 14.208379244602778,
+            "unit": "iter/sec",
+            "range": "stddev: 0.008059301589935498",
+            "extra": "mean: 70.38100425 msec\nrounds: 12"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 32.788927834847854,
+            "unit": "iter/sec",
+            "range": "stddev: 0.008684714707668111",
+            "extra": "mean: 30.498100000000807 msec\nrounds: 35"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.5690990862039598,
+            "unit": "iter/sec",
+            "range": "stddev: 0.05717692487501304",
+            "extra": "mean: 1.7571632502 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 40.784743879249525,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00145944334637306",
+            "extra": "mean: 24.518972166667947 msec\nrounds: 24"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.24441756620208197,
+            "unit": "iter/sec",
+            "range": "stddev: 0.022957542189364934",
+            "extra": "mean: 4.0913589622 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 2.749907315886367,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006119265003145551",
+            "extra": "mean: 363.6486198 msec\nrounds: 5"
           }
         ]
       }
