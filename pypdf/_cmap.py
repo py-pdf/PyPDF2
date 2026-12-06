@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from fontTools.ttLib import TTFont
     from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
+    from .generic._font import FontDescriptor
+
 
 _predefined_cmap: dict[str, str] = {
     "/Identity-H": "utf-16-be",
@@ -56,7 +58,7 @@ _predefined_cmap: dict[str, str] = {
 
 
 def get_encoding(
-    ft: DictionaryObject
+    ft: DictionaryObject, sub_type: str, font_descriptor: "FontDescriptor"
 ) -> tuple[str | dict[int, str], dict[Any, Any]]:
     encoding = _parse_encoding(ft)
     map_dict, int_entry = _parse_to_unicode(ft)

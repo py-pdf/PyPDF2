@@ -34,7 +34,7 @@ from pypdf.generic import (
     StreamObject,
     TextStringObject,
 )
-from pypdf.generic._font import Font
+from pypdf.generic._font import Font, FontDescriptor
 
 from . import RESOURCE_ROOT, get_data_from_url
 from .test_text_extraction import _page_with_helvetica
@@ -372,7 +372,7 @@ def test_function_in_font_widths(caplog):
 def test_get_encoding__encoding_value_is_none():
     ft = DictionaryObject()
     ft[NameObject("/Encoding")] = NullObject()
-    assert get_encoding(ft) == (
+    assert get_encoding(ft, "Type1", FontDescriptor()) == (
         dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True)),
         {}
     )
@@ -392,7 +392,7 @@ def _type1_font(font_file_data: bytes) -> DictionaryObject:
 def test_get_encoding__type1_font_file_without_encoding():
     # Clear part of the embedded Type1 program has no /Encoding section.
     ft = _type1_font(b"%!PS-AdobeFont\n/FontName /Foo def\neexec\nbinary")
-    assert get_encoding(ft) == (
+    assert get_encoding(ft, "Type1", FontDescriptor()) == (
         dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True)),
         {}
     )
@@ -444,7 +444,7 @@ def test_get_encoding__builtin_encoding_of_symbolic_core_font(base_font, expecte
     ft[NameObject("/Type")] = NameObject("/Font")
     ft[NameObject("/Subtype")] = NameObject("/Type1")
     ft[NameObject("/BaseFont")] = NameObject(base_font)
-    encoding, _character_map = get_encoding(ft)
+    encoding, _character_map = get_encoding(ft, "Type1", FontDescriptor())
     assert isinstance(encoding, dict)
     assert len(encoding) == 256
     for code, character in expected.items():
@@ -940,7 +940,7 @@ def _generate_font_with_differences(differences: PdfObject) -> DictionaryObject:
 )
 def test_get_encoding__differences_not_an_array(caplog, differences, expected):
     """/Differences must be an array; iterating a non-array raised a TypeError."""
-    encoding, _ = get_encoding(_generate_font_with_differences(differences))
+    encoding, _ = get_encoding(_generate_font_with_differences(differences), "Type1", FontDescriptor())
 
     assert encoding == dict(enumerate(charset_encoding["/StandardEncoding"]))
     assert expected in caplog.text
@@ -949,7 +949,9 @@ def test_get_encoding__differences_not_an_array(caplog, differences, expected):
 def test_get_encoding__differences_is_an_array(caplog):
     """The regular path: a proper /Differences array is still applied."""
     encoding, _ = get_encoding(
-        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject("/quotesingle")]))
+        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject("/quotesingle")])),
+        "Type1",
+        FontDescriptor()
     )
 
     assert encoding[65] == "'"
@@ -991,7 +993,9 @@ def test_get_encoding__differences_with_invalid_entry(
 ) -> None:
     """An entry that is neither a character code nor a glyph name is skipped without consuming a code."""
     encoding, _ = get_encoding(
-        _generate_font_with_differences(ArrayObject([NumberObject(65), entry, NameObject("/quotesingle")]))
+        _generate_font_with_differences(ArrayObject([NumberObject(65), entry, NameObject("/quotesingle")])),
+        "Type1",
+        FontDescriptor()
     )
 
     assert encoding[65] == "'"
@@ -1006,7 +1010,7 @@ def test_get_encoding__differences_with_indirect_entries(caplog: pytest.LogCaptu
         [writer._add_object(NumberObject(65)), writer._add_object(NameObject("/quotesingle"))]
     )
 
-    encoding, _ = get_encoding(_generate_font_with_differences(differences))
+    encoding, _ = get_encoding(_generate_font_with_differences(differences), "Type1", FontDescriptor())
 
     assert encoding[65] == "'"
     assert encoding[66] == "B"
@@ -1024,7 +1028,9 @@ def test_get_encoding__differences_with_indirect_entries(caplog: pytest.LogCaptu
 def test_get_encoding__unicode_glyph_names(glyph_name, expected):
     """Regression test for #2273: decode Unicode glyph names in /Differences."""
     encoding, _ = get_encoding(
-        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject(glyph_name)]))
+        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject(glyph_name)])),
+        "Type1",
+        FontDescriptor()
     )
 
     assert encoding[65] == expected
@@ -1235,7 +1241,7 @@ def test_get_encoding__unknown_base_encoding_falls_back_to_standard_encoding(cap
             NameObject("/BaseEncoding"): NameObject("/UnknownEncoding"),
         }),
     })
-    encoding, _ = get_encoding(font)
+    encoding, _ = get_encoding(font, "Type1", FontDescriptor())
     assert encoding == dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True))
     assert "not implemented yet" in caplog.text
 
@@ -1250,7 +1256,7 @@ def test_get_encoding__to_unicode_stream_with_str_data() -> None:
     to_unicode = DecodedStreamObject()
     to_unicode.set_data("beginbfchar\n<01> <0041>\nendbfchar")
     font = DictionaryObject({NameObject("/ToUnicode"): to_unicode})
-    _, map_dict = get_encoding(font)
+    _, map_dict = get_encoding(font, "Type1", FontDescriptor())
     assert map_dict["\x01"] == "A"
 
 
