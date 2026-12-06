@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796557147575,
+  "lastUpdate": 1796567757564,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -135173,6 +135173,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0036390225282925005",
             "extra": "mean: 356.5757137999981 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "stefan6419846",
+            "username": "stefan6419846"
+          },
+          "committer": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "stefan6419846",
+            "username": "stefan6419846"
+          },
+          "distinct": true,
+          "id": "a53597750ab4bb50b271e5d36c6c026a38e9d06a",
+          "message": "REL: 7.3.0\n\n## What's new\n\n### Deprecations (DEP)\n- Deprecate ViewerPreferences.PRINT_SCALING (#4543) by @zeyadrabie\n\n### New Features (ENH)\n- Un-premultiply soft-mask /Matte colors when extracting images (#4506) by @CHX606\n- Mask password field values in generated appearance streams (#4553) by @DicksonWu654\n\n### Performance Improvements (PI)\n- Read hex strings in chunks instead of byte by byte (#4567) by @g4lb\n- Walk shared arrays of name trees only once (#4575) by @MartinThoma\n- Add a transformation to a page without parsing its content (#4571) by @MartinThoma\n- Return embedded JPEG images unchanged instead of re-encoding them (#4448) by @Goldloli\n- Avoid copying the stream in get_stream_size() and get_stream_data() (#4378) by @lyn1dev\n\n### Bug Fixes (BUG)\n- Store the reference of a page object given to Destination (#4555) by @MartinThoma\n- Track the font through q/Q when removing text by font name (#4516) by @Krushil-Dhankecha\n- Keep /Indexed images with a CMYK base as PNG (#4550) by @Master-Norna\n\n[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.2.0...7.3.0)",
+          "timestamp": "2026-12-06T15:34:17+01:00",
+          "tree_id": "29fde12a8c2121b97cef1a207c5d8f1c3ad832f3",
+          "url": "https://github.com/py-pdf/pypdf/commit/a53597750ab4bb50b271e5d36c6c026a38e9d06a"
+        },
+        "date": 1796567747047,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 15.86215260047513,
+            "unit": "iter/sec",
+            "range": "stddev: 0.005048127190257848",
+            "extra": "mean: 63.04314585714213 msec\nrounds: 14"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 28.187744642316538,
+            "unit": "iter/sec",
+            "range": "stddev: 0.029626904432648468",
+            "extra": "mean: 35.4764105000001 msec\nrounds: 10"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.6844030143105568,
+            "unit": "iter/sec",
+            "range": "stddev: 0.005958174428720145",
+            "extra": "mean: 1.4611274045999991 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 44.06808095453875,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010841505796167236",
+            "extra": "mean: 22.692161272727397 msec\nrounds: 33"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.25476222862232234,
+            "unit": "iter/sec",
+            "range": "stddev: 0.040713049354119006",
+            "extra": "mean: 3.9252286549999966 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 2.8514184244654275,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006832808005991205",
+            "extra": "mean: 350.70265080000524 msec\nrounds: 5"
           }
         ]
       }
