@@ -866,6 +866,23 @@ def test_process_operation__cm_multiplication_issue():
     assert page.extract_text().startswith("The Crazy Ones\nOctober 14, 1998\n")
 
 
+def test_mult__concatenates_matrices_in_pdf_order() -> None:
+    """
+    mult() concatenates two transformation matrices as the product m × n.
+
+    ISO 32000-2:2020, 8.3.4: [a b c d e f] stands for the 3-by-3 matrix
+    [[a b 0] [c d 0] [e f 1]]. All twelve entries differ, so a product
+    that reads a wrong entry gives another result.
+    """
+    m = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    n = [7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+
+    # [1 2 0]   [ 7  8 0]   [1*7 + 2*9       1*8 + 2*10       0]   [ 25  28 0]
+    # [3 4 0] * [ 9 10 0] = [3*7 + 4*9       3*8 + 4*10       0] = [ 57  64 0]
+    # [5 6 1]   [11 12 1]   [5*7 + 6*9 + 11  5*8 + 6*10 + 12  1]   [100 112 1]
+    assert mult(m, n) == [25.0, 28.0, 57.0, 64.0, 100.0, 112.0]
+
+
 @pytest.mark.enable_socket
 def test_rotated_layout_mode(caplog):
     """Ensures text extraction of rotated pages, as in issue #3270."""
