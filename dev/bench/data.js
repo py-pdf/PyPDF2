@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796555708436,
+  "lastUpdate": 1796556571147,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -135041,6 +135041,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.006119265003145551",
             "extra": "mean: 363.6486198 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "info@martin-thoma.de",
+            "name": "Martin Thoma",
+            "username": "MartinThoma"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "37546ef73257269731b9b81e65f15be1bd2aad66",
+          "message": "TST: Add a unit test for mult() (#4597)\n\nNo test called mult() directly. A wrong entry in the product it returns\nwas only noticed by tests that extract the text of whole pages, such as\ntest_orientations in test_workflows.py, which takes about 2 s and only\nchecks the matrix entries that a rotated page needs. Reading m[2] in\nplace of m[1] for the second entry, for example, passed every faster\ntest.\n\nThe new test multiplies two matrices whose twelve entries all differ\nand checks the whole product, as ISO 32000-2:2020, 8.3.4 defines it.\nAny product that reads a wrong entry or uses a wrong operator gives\nanother result, and the test fails in under a second.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T12:27:29+01:00",
+          "tree_id": "d788f6b39f1c6ba256696ae01bd8961bbf5afbb2",
+          "url": "https://github.com/py-pdf/pypdf/commit/37546ef73257269731b9b81e65f15be1bd2aad66"
+        },
+        "date": 1796556554533,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 10.406226764197768,
+            "unit": "iter/sec",
+            "range": "stddev: 0.007411350754989084",
+            "extra": "mean: 96.09631066665416 msec\nrounds: 9"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 29.21655629898167,
+            "unit": "iter/sec",
+            "range": "stddev: 0.009572329315645957",
+            "extra": "mean: 34.22716865624764 msec\nrounds: 32"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.4642656322303948,
+            "unit": "iter/sec",
+            "range": "stddev: 0.01395264121531194",
+            "extra": "mean: 2.153939319599999 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 26.514370564683354,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010803739475369553",
+            "extra": "mean: 37.715396545448506 msec\nrounds: 22"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.17784164562905772,
+            "unit": "iter/sec",
+            "range": "stddev: 0.027517962355360998",
+            "extra": "mean: 5.6229799069999675 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.8635199694835842,
+            "unit": "iter/sec",
+            "range": "stddev: 0.004828434821057917",
+            "extra": "mean: 536.6188805999855 msec\nrounds: 5"
           }
         ]
       }
