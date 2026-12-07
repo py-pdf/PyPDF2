@@ -1387,13 +1387,15 @@ def _page_with_helvetica(content_stream: bytes) -> BytesIO:
     return buffer
 
 
-def _page_with_cid_font(text: str) -> BytesIO:
+def _page_with_cid_font(text: str, content_stream: bytes | None = None) -> BytesIO:
     """
     Build a single page showing `text` through a Type0/Identity-H font.
 
     The character codes are 1, 2, 3, ... and a ToUnicode CMap maps them back to
     the characters of `text`, so the extracted string depends only on pypdf's
-    own handling and not on any embedded font program.
+    own handling and not on any embedded font program. The glyphs are 1000
+    units wide. A `content_stream` replaces the one that shows all codes at
+    once; its font is /F1.
     """
     writer = PdfWriter()
     page = writer.add_blank_page(width=612, height=792)
@@ -1432,11 +1434,11 @@ def _page_with_cid_font(text: str) -> BytesIO:
     resources[NameObject("/Font")] = font_resources
     page[NameObject("/Resources")] = resources
 
-    codes = "".join(f"{code:04X}" for code in range(1, len(text) + 1))
+    if content_stream is None:
+        codes = "".join(f"{code:04X}" for code in range(1, len(text) + 1))
+        content_stream = b"BT /F1 12 Tf 1 0 0 1 72 700 Tm <" + codes.encode() + b"> Tj ET"
     content = DecodedStreamObject()
-    content.set_data(
-        b"BT /F1 12 Tf 1 0 0 1 72 700 Tm <" + codes.encode() + b"> Tj ET"
-    )
+    content.set_data(content_stream)
     page[NameObject("/Contents")] = writer._add_object(content)
 
     buffer = BytesIO()
@@ -1555,29 +1557,70 @@ def test_character_and_word_spacing_count_towards_the_advance(content: bytes, ex
 
 
 @pytest.mark.parametrize(
-    ("encoding", "operand", "expected"),
+    ("operand", "expected"),
     [
-        pytest.param({65: "A", 32: " "}, b"A A", (3, 1), id="simple-font"),
-        pytest.param("utf-16-be", b"\x00\x01\x00\x20", (2, 0), id="two-byte-codes-without-word-spacing"),
-        pytest.param("utf-16-be", b"\xd8\x00\xdc\x00", (2, 0), id="two-byte-codes-forming-a-surrogate-pair"),
-        pytest.param("cp932", b"\x82\xa0 A", (3, 1), id="mixed-single-and-two-byte-codes"),
+        # (500 + 250 + 500) * 10 + (3 * 1 + 1 * 2) * 1000, halved
+        pytest.param(b"A A", 8750, id="bytes"),
         # A content stream that was not parsed as bytes, like one changed by a PdfWriter
-        pytest.param({65: "A", 32: " "}, TextStringObject("A A"), (3, 1), id="text-string"),
+        pytest.param(TextStringObject("A A"), 8750, id="text-string"),
         # The space added for a gap in a TJ array is no code shown by the content stream
-        pytest.param({65: "A", 32: " "}, " ", (0, 0), id="space-added-for-a-tj-gap"),
+        pytest.param(" ", 1250, id="space-added-for-a-tj-gap"),
     ],
 )
-def test_get_text_operands__counts_character_codes(
-    encoding: str | dict[int, str], operand: bytes | str, expected: tuple[int, int]
-) -> None:
-    """Character codes and single-byte codes 32 are counted per code, not per byte or decoded character."""
-    font = Font(name="Test", encoding=encoding, character_map={}, character_widths={"default": 500})
+def test_get_text_operands__advance(operand: bytes | str, expected: float) -> None:
+    """
+    A shown string moves the text position by its widths, Tc, Tw and Tz.
 
-    _, _, _, glyph_count, space_count = get_text_operands(
-        [operand], [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0], font, (0,)
+    Character and word spacing count the codes the content stream shows, so
+    the space that plain mode adds for a gap in a TJ array gets neither.
+    ISO 32000-2:2020, 9.4.4.
+    """
+    font = Font(name="Test", encoding={65: "A", 32: " "}, character_map={}, character_widths={"default": 500})
+
+    _, _, advance = get_text_operands(
+        [operand], [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0], font, (0,), 10, 1, 2, 0.5
     )
 
-    assert (glyph_count, space_count) == expected
+    assert advance == expected
+
+
+@pytest.mark.parametrize("extraction_mode", ["plain", "layout"])
+def test_extract_text__word_spacing_skips_two_byte_space_code(extraction_mode: str) -> None:
+    """
+    Word spacing does not move text after a two-byte code that shows a space.
+
+    The page shows "a b" through a Type0 font and "c" 30 points after it, so
+    with Tw 30 both modes extract what they extract with Tw 0. Tw applies
+    only to the single-byte code 32. ISO 32000-2:2020, 9.3.3.
+    """
+    def extract(word_spacing: int) -> str:
+        content_stream = (
+            f"BT /F1 12 Tf {word_spacing} Tw 1 0 0 1 72 700 Tm <000100020003> Tj "
+            "1 0 0 1 138 700 Tm <0004> Tj ET"
+        ).encode()
+        page = PdfReader(_page_with_cid_font("a bc", content_stream)).pages[0]
+        return page.extract_text(extraction_mode=extraction_mode)
+
+    assert extract(word_spacing=30) == extract(word_spacing=0)
+
+
+def test_extract_text__layout_gap_unit_ignores_canceling_spacing() -> None:
+    """
+    Layout mode extracts a TJ gap the same when Tw cancels Tc.
+
+    Producers set Tw to -Tc so that spaces keep their width. In a Type0 font
+    the space is a two-byte code, which gets Tc but not Tw, so it is drawn
+    narrower; the gap of one space width in the TJ array still extracts as it
+    does with neither set. ISO 32000-2:2020, 9.3.3 and 9.4.3.
+    """
+    def extract(character_spacing: float, word_spacing: float) -> str:
+        content_stream = (
+            f"BT /F1 12 Tf {character_spacing} Tc {word_spacing} Tw 72 700 Td [<0001> -1000 <0003>] TJ ET"
+        ).encode()
+        page = PdfReader(_page_with_cid_font("a b", content_stream)).pages[0]
+        return page.extract_text(extraction_mode="layout")
+
+    assert extract(character_spacing=-0.5, word_spacing=0.5) == extract(character_spacing=0, word_spacing=0)
 
 
 @pytest.mark.enable_socket

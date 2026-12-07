@@ -256,8 +256,16 @@ class TextExtraction:
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None,
         actual_str_size: dict[str, float],
     ) -> tuple[str, bool, dict[str, float]]:
-        text_operands, is_str_operands, font_widths, glyph_count, space_count = get_text_operands(
-            operands, cm_matrix, tm_matrix, font, orientations
+        text_operands, is_str_operands, advance = get_text_operands(
+            operands,
+            cm_matrix,
+            tm_matrix,
+            font,
+            orientations,
+            font_size,
+            self.char_spacing,
+            self.word_spacing,
+            self.char_scale,
         )
         if is_str_operands:
             text += text_operands
@@ -274,11 +282,7 @@ class TextExtraction:
                 visitor_text,
             )
             self.output += completed
-        # Character and word spacing are given in unscaled text space units,
-        # while the widths are kept in thousandths of them. Horizontal scaling
-        # applies to the whole advance (Section 9.4.4 of the PDF 2.0 specification).
-        spacing = self.char_spacing * glyph_count + self.word_spacing * space_count
-        actual_str_size["str_widths"] += (font_widths * font_size + spacing * 1000) * self.char_scale
+        actual_str_size["str_widths"] += advance
         actual_str_size["str_height"] = font_size
         return text, rtl_dir, actual_str_size
 

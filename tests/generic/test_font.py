@@ -805,3 +805,58 @@ def test_font_get_unicode_characters(
     font = Font(name="Test", encoding=encoding, character_map=character_map)
 
     assert font.get_unicode_characters(codes) == expected
+
+
+@pytest.mark.parametrize(
+    ("encoding", "data", "expected"),
+    [
+        # 3 codes * 1 Tc + 1 single-byte code 32 * 10 Tw
+        pytest.param({65: "A", 32: " "}, b"A A", 13, id="simple-font"),
+        # 2 codes * 1 Tc + 1 single-byte code 32 * 10 Tw, although code 32
+        # shows "A" and code 128 the space glyph
+        pytest.param({32: "A", 128: " "}, b" \x80", 12, id="code-32-showing-another-glyph"),
+        pytest.param("utf-16-be", b"\x00\x01\x00\x20", 2, id="two-byte-code-32-gets-no-word-spacing"),
+        pytest.param("utf-16-be", b"\xd8\x00\xdc\x00", 2, id="two-byte-codes-forming-a-surrogate-pair"),
+        pytest.param("utf-16-be", b"\x00A\x00", 2, id="odd-trailing-byte-is-a-code"),
+        pytest.param("cp932", b"\x82\xa0 A", 13, id="mixed-single-and-two-byte-codes"),
+    ],
+)
+def test_font_get_spacing(encoding: str | dict[int, str], data: bytes, expected: float) -> None:
+    """
+    Character spacing applies to every code, word spacing to single-byte 32s.
+
+    Both are applied per code, not per byte or decoded character: a two-byte
+    code 32 gets no word spacing, and two codes that decode to one surrogate
+    pair get character spacing twice. Word spacing follows the code 32, not
+    the glyph it shows. A trailing byte of a two-byte string is one more
+    code, as in Poppler and MuPDF. ISO 32000-2:2020, 9.3.2 and 9.3.3.
+    """
+    font = Font(name="Test", encoding=encoding)
+
+    assert font.get_spacing(font.decode(data), character_spacing=1, word_spacing=10) == expected
+
+
+@pytest.mark.parametrize(
+    ("encoding", "data", "expected"),
+    [
+        # (600 + 250 + 600) * 10 + (3 * 1 + 1 * 2) * 1000, halved
+        pytest.param({65: "A", 32: " "}, b"A A", 9750, id="simple-font"),
+        # (600 + 250 + 600) * 10 + 3 * 1 * 1000, halved: no word spacing
+        pytest.param("utf-16-be", b"\x00A\x00 \x00A", 8750, id="two-byte-codes"),
+    ],
+)
+def test_font_get_advance(encoding: str | dict[int, str], data: bytes, expected: float) -> None:
+    """
+    The advance of a shown string includes the glyph widths, Tc, Tw and Tz.
+
+    Each code moves the text position by (w0 * Tfs + Tc + Tw) * Th, and Tw
+    applies only to the single-byte code 32. ISO 32000-2:2020, 9.3.3 and
+    9.4.4.
+    """
+    font = Font(name="Test", encoding=encoding, character_widths={"A": 600, "default": 500}, space_width=250)
+
+    advance = font.get_advance(
+        font.decode(data), font_size=10, character_spacing=1, word_spacing=2, horizontal_scaling=0.5
+    )
+
+    assert advance == expected
