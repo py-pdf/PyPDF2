@@ -128,6 +128,8 @@ def test_converter_date():
         ("2024-01-02T14:35:20", datetime(2024, 1, 2, 14, 35, 20)),
         ("2024-01-02T14:35:20.123", datetime(2024, 1, 2, 14, 35, 20, 123000)),
         ("2024-01-02T14:35", datetime(2024, 1, 2, 14, 35, 0)),
+        ("2024-01-02T14:35:20Z\n", datetime(2024, 1, 2, 14, 35, 20)),
+        ("  2024-01-02T14:35:20  ", datetime(2024, 1, 2, 14, 35, 20)),
     ],
 )
 def test_converter_date_without_timezone(value: str, expected: datetime) -> None:

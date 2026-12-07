@@ -112,7 +112,7 @@ def _identity(value: K) -> K:
 
 
 def _converter_date(value: str) -> datetime.datetime:
-    matches = iso8601.fullmatch(value)
+    matches = iso8601.fullmatch(value.strip())
     if matches is None:
         raise ValueError(f"Invalid date format: {value}")
     year = int(matches.group("year"))
