@@ -5802,3 +5802,324 @@ def test_merge_page__annotations_maximum_per_page() -> None:
         match=r"^Maximum annotations per page exceeded: 15 > 5\.$",
     ):
         left_page.merge_page(right.pages[0])
+
+
+def _assemble_pdf(objects: list[bytes]) -> bytes:
+    """Assemble objects (numbered from one) into a PDF with a cross-reference table."""
+    parts = [b"%PDF-1.7\n"]
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(b"".join(parts)))
+        parts.append(f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref_offset = len(b"".join(parts))
+    parts.append(b"xref\n0 " + str(len(objects) + 1).encode() + b"\n")
+    parts.append(b"0000000000 65535 f \n")
+    parts.extend(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    parts.append(b"trailer\n<< /Size " + str(len(objects) + 1).encode() + b" /Root 1 0 R >>\n")
+    parts.append(f"startxref\n{xref_offset}\n%%EOF".encode())
+    return b"".join(parts)
+
+
+def _content_stream(text: str) -> bytes:
+    """Return a page description stream displaying text in Helvetica."""
+    content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    return b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"
+
+
+def _build_pdf_with_direct_page_in_kids(
+    *, named_destination: bool = False, link: bool = False, outline: bool = False
+) -> bytes:
+    """Build a PDF whose only page is a direct dictionary inside /Kids (issue #4523)."""
+    names = b" /Names << /Dests << /Names [(dest1) [0 /Fit]] >> >>" if named_destination else b""
+    outlines = b" /Outlines 6 0 R" if outline else b""
+    annots = (
+        b" /Annots [<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] "
+        b"/Dest [<< /Type /Page /Parent 2 0 R >> /Fit] >>]"
+        if link
+        else b""
+    )
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R" + names + outlines + b" >>",
+        (
+            b"<< /Type /Pages /Count 1 /Kids [<< /Type /Page /Parent 2 0 R "
+            b"/MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> "
+            b"/Contents 5 0 R" + annots + b" >>] >>"
+        ),
+        b"% placeholder",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        _content_stream("Hello World"),
+    ]
+    if outline:
+        objects.append(b"<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>")
+        objects.append(b"<< /Title (Go to page) /Parent 6 0 R /Dest [0 /Fit] >>")
+    return _assemble_pdf(objects)
+
+
+def _build_pdf_with_nested_direct_page() -> bytes:
+    """Build a PDF with a direct page below an intermediate /Pages node (issue #4523)."""
+    direct_page = (
+        b"<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>"
+    )
+    return _assemble_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Count 2 /Kids [3 0 R] >>",
+            b"<< /Type /Pages /Parent 2 0 R /Count 2 /Kids [4 0 R " + direct_page + b"] >>",
+            (
+                b"<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] "
+                b"/Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>"
+            ),
+            _content_stream("Page B"),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            _content_stream("Page A"),
+        ]
+    )
+
+
+def test_clone_from__direct_page_in_kids() -> None:
+    """A page written as a direct object in /Kids is cloned.
+
+    This test is a regression test for issue #4523.
+    """
+    writer = PdfWriter(clone_from=BytesIO(_build_pdf_with_direct_page_in_kids()))
+
+    assert len(writer.pages) == 1
+    assert writer.pages[0].extract_text() == "Hello World"
+
+    output = BytesIO()
+    writer.write(output)
+    assert PdfReader(BytesIO(output.getvalue())).pages[0].extract_text() == "Hello World"
+
+
+def test_append__direct_page_in_kids() -> None:
+    """A page written as a direct object in /Kids is appended.
+
+    This test is a regression test for issue #4523.
+    """
+    writer = PdfWriter()
+    writer.append(BytesIO(_build_pdf_with_direct_page_in_kids()))
+
+    assert len(writer.pages) == 1
+    assert writer.pages[0].extract_text() == "Hello World"
+
+
+def test_merge__direct_page_in_kids() -> None:
+    """A page written as a direct object in /Kids is inserted.
+
+    This test is a regression test for issue #4523.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.merge(0, BytesIO(_build_pdf_with_direct_page_in_kids()))
+
+    assert [page.extract_text() for page in writer.pages] == ["Hello World", ""]
+
+
+def test_append__named_destination_to_direct_page() -> None:
+    """A named destination with an integer page number to a direct page is merged.
+
+    This test is a regression test for issue #4523.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.append(BytesIO(_build_pdf_with_direct_page_in_kids(named_destination=True)))
+
+    assert len(writer.pages) == 2
+    # The named destination still points at the appended page, not at the first one.
+    assert writer.named_destinations["dest1"]["/Page"] == 1
+
+
+def test_append__link_annotation_to_direct_page() -> None:
+    """A link annotation whose destination is an inline page dictionary is dropped.
+
+    This test is a regression test for issue #4523: the annotation used to raise an
+    AttributeError because the dictionary has no indirect reference, and it cannot be
+    matched to a page of the merged document either.
+    """
+    writer = PdfWriter()
+    writer.append(BytesIO(_build_pdf_with_direct_page_in_kids(link=True)))
+
+    assert len(writer.pages) == 1
+    assert writer.pages[0].extract_text() == "Hello World"
+    assert "/Annots" not in writer.pages[0]
+
+
+def test_append__outline_item_to_direct_page() -> None:
+    """An outline item with an integer page number to a direct page keeps its target.
+
+    This test is a regression test for issue #4523.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.append(BytesIO(_build_pdf_with_direct_page_in_kids(outline=True)))
+
+    assert len(writer.pages) == 2
+    assert writer.get_destination_page_number(writer.outline[0]) == 1
+
+
+def test_append__named_destination_by_page_index() -> None:
+    """A named destination that selects its page by index is remapped.
+
+    This test ensures that appending shifts such a destination to the appended page.
+    """
+    source = _assemble_pdf(
+        [
+            (
+                b"<< /Type /Catalog /Pages 2 0 R "
+                b"/Names << /Dests << /Names [(dest1) [1 /Fit]] >> >> >>"
+            ),
+            b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]
+    )
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+
+    writer.append(BytesIO(source))
+
+    assert len(writer.pages) == 3
+    assert writer.named_destinations["dest1"]["/Page"] == 2
+
+
+def test_merge__named_destination_to_unmerged_direct_page() -> None:
+    """A destination to a direct page outside the merged range is dropped.
+
+    This test ensures that merging part of a document does not raise for a
+    destination that points at a direct page which is not part of that range.
+    """
+    source = _assemble_pdf(
+        [
+            (
+                b"<< /Type /Catalog /Pages 2 0 R "
+                b"/Names << /Dests << /Names [(dest1) [1 /Fit]] >> >> >>"
+            ),
+            (
+                b"<< /Type /Pages /Count 2 /Kids [3 0 R "
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>] >>"
+            ),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]
+    )
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+
+    writer.merge(0, BytesIO(source), pages=(0, 1))
+
+    assert len(writer.pages) == 2
+    assert "dest1" not in writer.named_destinations
+
+
+def test_merge__outline_item_to_unmerged_page() -> None:
+    """An outline item that points outside the merged page range is dropped.
+
+    This test ensures that merging part of a document does not raise for an
+    outline item whose target page is left out.
+    """
+    source = _assemble_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+            b"<< /Type /Pages /Count 2 /Kids [3 0 R 6 0 R] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            b"<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
+            b"<< /Title (Second) /Parent 4 0 R /Dest [6 0 R /Fit] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]
+    )
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+
+    writer.merge(0, BytesIO(source), pages=(0, 1))
+
+    assert len(writer.pages) == 2
+    assert writer.outline == []
+
+
+def test_clone_from__direct_page_in_kids_incremental(tmp_path: Path) -> None:
+    """A page written as a direct object in /Kids can be changed incrementally.
+
+    This test is a regression test for issue #4523: without an object number of its
+    own, changes to the page were not written back at all.
+    """
+    source = tmp_path / "source.pdf"
+    source.write_bytes(_build_pdf_with_direct_page_in_kids())
+
+    writer = PdfWriter(source, incremental=True)
+    writer.pages[0].rotate(90)
+    output = tmp_path / "output.pdf"
+    writer.write(output)
+
+    reader = PdfReader(output)
+    assert reader.pages[0].get("/Rotate") == 90
+    assert reader.pages[0].extract_text() == "Hello World"
+
+
+def test_clone_from__direct_page_in_nested_kids_incremental(tmp_path: Path) -> None:
+    """An incremental update of a nested page tree keeps the tree consistent.
+
+    This test is a regression test for issue #4523: the pages are flattened below the
+    root node, so each of them has to point back to it.
+    """
+    source = tmp_path / "source.pdf"
+    source.write_bytes(_build_pdf_with_nested_direct_page())
+
+    writer = PdfWriter(source, incremental=True)
+    writer.pages[1].rotate(90)
+    output = tmp_path / "output.pdf"
+    writer.write(output)
+
+    reader = PdfReader(output)
+    assert [page.extract_text() for page in reader.pages] == ["Page B", "Page A"]
+    assert reader.pages[1].get("/Rotate") == 90
+    root_pages = reader.root_object.raw_get("/Pages")
+    for page in reader.pages:
+        assert page.raw_get("/Parent").idnum == root_pages.idnum
+
+    # Removing a page walks up from its /Parent to the node listing it.
+    writer.remove_page(1)
+    assert [page.extract_text() for page in writer.pages] == ["Page B"]
+
+
+def test_direct_page_in_kids__sample_file() -> None:
+    """A real-world document with direct page objects is handled by every entry point.
+
+    This test is a regression test for issue #4523. The file is
+    ``qpdf/qtest/qpdf/direct-pages.pdf`` from the qpdf test suite (Apache-2.0), which
+    fixed the same input in qpdf/qpdf#164.
+    """
+    source = RESOURCE_ROOT / "issue-4523-direct-pages.pdf"
+    expected = ["Potato", "Potato"]
+
+    cloned = PdfWriter(clone_from=source)
+    assert [page.extract_text() for page in cloned.pages] == expected
+    output = BytesIO()
+    cloned.write(output)
+    reread = PdfReader(BytesIO(output.getvalue()))
+    assert [page.extract_text() for page in reread.pages] == expected
+
+    appended = PdfWriter()
+    appended.append(source)
+    assert [page.extract_text() for page in appended.pages] == expected
+
+    merged = PdfWriter()
+    merged.add_blank_page(100, 100)
+    merged.merge(0, source)
+    assert [page.extract_text() for page in merged.pages] == [*expected, ""]
+
+
+def test_incremental__untouched_document_is_not_rewritten(tmp_path: Path) -> None:
+    """An incremental update of a document without direct pages writes no new content."""
+    stream = BytesIO()
+    builder = PdfWriter()
+    builder.add_blank_page(72, 72)
+    builder.write(stream)
+
+    source = tmp_path / "source.pdf"
+    source.write_bytes(stream.getvalue())
+
+    writer = PdfWriter(source, incremental=True)
+    output = tmp_path / "output.pdf"
+    writer.write(output)
+
+    assert output.read_bytes() == stream.getvalue()

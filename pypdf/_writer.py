@@ -1431,11 +1431,23 @@ class PdfWriter(PdfDocCommon):
             raise PdfReadError("Got index error while flattening.") from exception  # pragma: no cover
 
         assert self.flattened_pages is not None
+        page_registered = False
         for p in self.flattened_pages:
+            if p.indirect_reference is None:
+                # A page written as a direct object in /Kids has no object number of
+                # its own; register it so that the rebuilt /Kids can reference it.
+                # This is what makes modifications to such a page reach the output,
+                # also in incremental mode.
+                self._add_object(p)
+                page_registered = True
             self._replace_object(cast(IndirectObject, p.indirect_reference).idnum, p)
-            if not self.incremental:
+        if not self.incremental or page_registered:
+            # The rebuilt /Kids has to reference the pages indirectly, and every page
+            # it lists has to belong to the root node. In incremental mode the array
+            # is only rebuilt when a page needed an object number; otherwise the
+            # original /Kids is kept untouched.
+            for p in self.flattened_pages:
                 p[NameObject("/Parent")] = self._pages
-        if not self.incremental:
             cast(DictionaryObject, self._pages.get_object())[
                 NameObject("/Kids")
             ] = ArrayObject([p.indirect_reference for p in self.flattened_pages])
@@ -3050,11 +3062,10 @@ class PdfWriter(PdfDocCommon):
                 pg = page
             else:
                 pg = reader.pages[page]
-            assert pg.indirect_reference is not None
-            source_key = (
-                pg.indirect_reference.idnum,
-                pg.indirect_reference.generation,
-            )
+            # A page written as a direct object in /Kids has no object number, so it
+            # cannot be the target of a destination. A negative idnum cannot collide
+            # with the object numbers of the source document.
+            source_key = _get_source_page_key(pg, srcpages)
             if position is None:
                 # numbers in the exclude list identifies that the exclusion is
                 # only applicable to 1st level of cloning
@@ -3190,15 +3201,22 @@ class PdfWriter(PdfDocCommon):
                 p = reader.pages[dest["/Page"]]
             except IndexError:
                 return
-            assert p.indirect_reference is not None
-            source_key = (
-                p.indirect_reference.idnum,
-                p.indirect_reference.generation,
-            )
-            try:
-                arr[NumberObject(0)] = NumberObject(
-                    srcpages[source_key].page_number
+            if p.indirect_reference is not None:
+                source_key: tuple[int, int] | None = (
+                    p.indirect_reference.idnum,
+                    p.indirect_reference.generation,
                 )
+            else:
+                # A page written as a direct object in /Kids has no object number;
+                # merge() keys such pages by identity.
+                source_key = next(
+                    (key for key, page in srcpages.items() if page.original_page is p),
+                    None,
+                )
+            if source_key is None:
+                return
+            try:
+                arr[NumberObject(0)] = NumberObject(srcpages[source_key].page_number)
                 self._add_named_destination_array_indexed(dest["/Title"], arr, named_destinations)
             except KeyError:
                 pass
@@ -3350,19 +3368,28 @@ class PdfWriter(PdfDocCommon):
             # can be remapped like a regular page reference. A destination that
             # points past the end of the source document is dropped.
             try:
-                page = reader.pages[page].indirect_reference
+                page = reader.pages[page]
             except IndexError:
                 return None
-        if isinstance(page, DictionaryObject) and page.get("/Type", "") == "/Page":
-            _i = page.indirect_reference
-        elif isinstance(page, IndirectObject):
+        _i: IndirectObject | None = None
+        if isinstance(page, IndirectObject):
             _i = page
-        try:
-            return pages[(_i.idnum, _i.generation)].indirect_reference  # type: ignore[union-attr]
-        except MemoryError:  # pragma: no cover  # TODO: BLE001
-            raise
-        except Exception:
-            return None
+        elif isinstance(page, DictionaryObject) and page.get("/Type", "") == "/Page":
+            _i = getattr(page, "indirect_reference", None)
+        if _i is not None:
+            try:
+                return pages[(_i.idnum, _i.generation)].indirect_reference
+            except MemoryError:  # pragma: no cover  # TODO: BLE001
+                raise
+            except Exception:
+                return None
+        # A page written as a direct object in /Kids has no object number; merge()
+        # keys such pages by identity instead.
+        source_page = getattr(page, "original_page", page)
+        for cloned_page in pages.values():
+            if getattr(cloned_page, "original_page", None) is source_page:
+                return cloned_page.indirect_reference
+        return None
 
     def _insert_filtered_annotations(
         self,
@@ -3801,6 +3828,19 @@ class PdfWriter(PdfDocCommon):
         pdf_data = BytesIO()
         self.write(pdf_data)
         return pdf_data.getvalue()
+
+
+def _get_source_page_key(
+    page: PageObject, srcpages: dict[tuple[int, int], PageObject]
+) -> tuple[int, int]:
+    """Return the key ``merge()`` stores ``page`` under in ``srcpages``."""
+    reference = page.indirect_reference
+    if reference is not None:
+        return (reference.idnum, reference.generation)
+    # A page written as a direct object in /Kids has no object number, so it
+    # cannot be the target of a destination. A negative idnum cannot collide
+    # with the object numbers of the source document.
+    return (-len(srcpages) - 1, 0)
 
 
 def _pdf_objectify(obj: dict[str, Any] | str | float | list[Any]) -> PdfObject:
