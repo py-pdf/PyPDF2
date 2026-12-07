@@ -747,27 +747,61 @@ def test_simple_font_space_char_with_tounicode_cmap() -> None:
 @pytest.mark.parametrize(
     ("encoding", "data", "expected"),
     [
+        pytest.param({65: "A", 66: "ß"}, b"AB", "AB", id="simple-font-codes-ignore-the-encoding"),
+        pytest.param({}, b"A\x01", "A\x01", id="simple-font-code-without-encoding-entry"),
+        pytest.param("utf-16-be", b"\x4e\x2d\x65\x87", "中文", id="two-byte-codes"),
         pytest.param(
-            {65: "A", 66: "ß"}, b"AB", ("AB", "Aß"), id="simple-font-codes-differ-from-text"
+            "utf-16-be", b"\xd8\x00\xdc\x00", "\U00010000", id="two-byte-codes-forming-a-surrogate-pair"
         ),
-        pytest.param({}, b"A\x01", ("A\x01", "A\x01"), id="simple-font-code-without-encoding-entry"),
-        pytest.param("utf-16-be", b"\x4e\x2d\x65\x87", ("中文",) * 2, id="two-byte-codes"),
-        pytest.param(
-            "utf-16-be", b"\xd8\x00\xdc\x00", ("\U00010000",) * 2, id="two-byte-codes-forming-a-surrogate-pair"
-        ),
-        pytest.param("utf-16-be", b"\x4e\x2d\x41", ("中�",) * 2, id="odd-byte-count"),
-        pytest.param("cp932", b"\x82\xa0 A", ("あ A",) * 2, id="mixed-single-and-two-byte-codes"),
+        pytest.param("utf-16-be", b"\x4e\x2d\x41", "中�", id="odd-byte-count"),
+        pytest.param("cp932", b"\x82\xa0 A", "あ A", id="mixed-single-and-two-byte-codes"),
     ],
 )
-def test_font_decode(encoding: str | dict[int, str], data: bytes, expected: tuple[str, str]) -> None:
+def test_font_decode(encoding: str | dict[int, str], data: bytes, expected: str) -> None:
     """
-    A shown string is split into character codes and decoded with the encoding.
+    A shown string is split into character codes.
 
-    The codes are the keys of the glyph widths, the decoded text is the input
-    of the /ToUnicode map. They differ for a simple font whose encoding maps a
-    code to another character. ISO 32000-2:2020, 9.6.5 (simple fonts) and
-    9.7.5 (CMaps of composite fonts).
+    The codes are the keys of the glyph widths and of the /ToUnicode map.
+    A simple font has one byte per code, whatever its encoding maps the code
+    to. ISO 32000-2:2020, 9.6.5 (simple fonts) and 9.7.5 (CMaps of composite
+    fonts).
     """
     font = Font(name="Test", encoding=encoding)
 
     assert font.decode(data) == expected
+
+
+@pytest.mark.parametrize(
+    ("encoding", "character_map", "codes", "expected"),
+    [
+        pytest.param({65: "A"}, {"A": "Ä"}, "A", ["Ä"], id="code-in-to-unicode-map"),
+        pytest.param(
+            {44: ",", 150: ","},
+            {",": "𝑊"},
+            "\x96",
+            [","],
+            id="code-missing-from-map-whose-text-is-another-mapped-code",
+        ),
+        pytest.param({}, {}, "\x01", ["\x01"], id="code-without-encoding-entry"),
+        pytest.param(
+            {1: "/afii62760"}, {}, "\x01", list("/afii62760"), id="unresolved-glyph-name-split-into-characters"
+        ),
+        pytest.param(
+            "utf-16-be", {"\x01": "fi"}, "\x01\x02", ["fi", "\x02"], id="two-byte-codes-with-and-without-map-entry"
+        ),
+    ],
+)
+def test_font_get_unicode_characters(
+    encoding: str | dict[int, str], character_map: dict[str, str], codes: str, expected: list[str]
+) -> None:
+    """
+    A character code gets its text from /ToUnicode, else from the encoding.
+
+    The /ToUnicode map is keyed by character codes, so the text that the
+    encoding gives a code is not looked up in it again. In arXiv 2201.00069,
+    code 150 of a math font is a comma by its built-in encoding and missing
+    from its map, which maps code 44 to "𝑊". ISO 32000-2:2020, 9.10.2.
+    """
+    font = Font(name="Test", encoding=encoding, character_map=character_map)
+
+    assert font.get_unicode_characters(codes) == expected

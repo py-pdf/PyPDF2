@@ -1017,30 +1017,61 @@ class Font:
             [self.character_widths.get(char, self.character_widths["default"]) for char in text], 0.0
         )
 
-    def decode(self, data: bytes) -> tuple[str, str]:
+    def decode(self, data: bytes) -> str:
         """
-        Apply the font encoding to the bytes of a shown string.
+        Split the bytes of a shown string into character codes.
 
-        Text extraction calls this in plain and layout mode.
+        Text extraction calls this in plain and layout mode, and passes the
+        codes to get_unicode_characters() for their text.
 
         Args:
             data: The string operand of a text-showing operator.
 
         Returns:
-            A tuple (codes, text). The codes have one character per character
-            code; they are the keys of character_widths. The text is what the
-            font encoding gives, before the /ToUnicode map is applied.
+            One character per character code. These are the keys of
+            character_widths and of character_map.
 
         """
         if isinstance(self.encoding, dict):  # Simple font: one byte per code
-            codes = "".join(map(chr, data))
-            return codes, "".join(self.encoding.get(code, chr(code)) for code in data)
+            return "".join(map(chr, data))
         try:
-            codes = data.decode(self.encoding, "surrogatepass")
+            return data.decode(self.encoding, "surrogatepass")
         except UnicodeDecodeError:
             # Fallback for odd byte counts or unmapped 16-bit GIDs/CIDs
-            codes = data.decode(self.encoding, "replace")
-        return codes, codes
+            return data.decode(self.encoding, "replace")
+
+    def get_unicode_characters(self, codes: str) -> list[str]:
+        """
+        Return the text of every character code, as decode() returns them.
+
+        The /ToUnicode map gives the text of the codes it maps
+        (ISO 32000-2:2020, 9.10.2). The encoding of a simple font gives the
+        text of the other codes. That text is not looked up in the /ToUnicode
+        map again: the map is keyed by codes, so the "," of code 150 would
+        become the text of code 44.
+
+        Text extraction calls this in plain and layout mode.
+
+        Args:
+            codes: The character codes of a shown string.
+
+        Returns:
+            The text of every code, in the order of the codes. A glyph name
+            that the encoding could not resolve, like "/afii62760", is split
+            into single characters.
+
+        """
+        character_map = self.character_map
+        if not isinstance(self.encoding, dict):
+            return [character_map.get(code, code) for code in codes]
+        encoding = self.encoding
+        characters: list[str] = []
+        for code in codes:
+            if code in character_map:
+                characters.append(character_map[code])
+            else:
+                characters.extend(encoding.get(ord(code), code))
+        return characters
 
     def can_encode(self, text: str) -> bool:
         """Check whether the font is able to encode a text string."""
