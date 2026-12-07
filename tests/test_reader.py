@@ -4201,6 +4201,8 @@ def test_object_whose_body_is_an_indirect_reference() -> None:
         )
     )
     assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
+    # A second access goes through the cached-object path and resolves as well.
+    assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
 
     # Multi-hop chains (4 -> 5 -> 6) resolve as well.
     reader = PdfReader(
