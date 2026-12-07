@@ -874,6 +874,10 @@ def _xobj_to_image(
 
     # Get size and data
     size = (cast(int, x_object[ImageAttributes.WIDTH]), cast(int, x_object[ImageAttributes.HEIGHT]))
+    if size[0] <= 0 or size[1] <= 0:
+        raise PdfReadError(
+            f"Image width and height must be positive, got {size[0]}x{size[1]}."
+        )
     data = x_object.get_data()  # type: ignore[attr-defined]
     if isinstance(data, str):  # pragma: no cover
         data = data.encode()
