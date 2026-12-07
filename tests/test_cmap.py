@@ -4,15 +4,18 @@ from io import BytesIO
 from unittest import mock
 
 import pytest
+from fontTools.ttLib import TTFont
 
 from pypdf import PdfReader, PdfWriter
 from pypdf._cmap import (
     __parse_bfrange__decode,
     _check_token_length,
     _derive_encoding_from_cff_type1_font_file,
+    _derive_encoding_from_truetype_font_file,
     _derive_encoding_from_type1_font_file,
     _parse_encoding,
     _parse_encoding_from_embedded_font,
+    _resolve_ttf_char_code,
     get_encoding,
     parse_bfchar,
     parse_bfrange,
@@ -1288,3 +1291,59 @@ def test_prepare_cm__rejects_oversized_structure_before_expand() -> None:
             LimitReachedError, match=r"^Maximum /ToUnicode preparation limit reached: 85 > 84\.$",
     ):
         prepare_cm(font)
+
+
+def test__derive_encoding_from_truetype_font_file(caplog: pytest.LogCaptureFixture):
+    pdf_path = RESOURCE_ROOT / "issue-4591.pdf"
+    reader = PdfReader(pdf_path)
+    text = reader.pages[0].extract_text()
+    assert text == "“décembre, crème, l'eau\nÀ côté : Être, ça, où, Noël”"
+    with mock.patch("pypdf.generic._font.HAS_FONTTOOLS", False):
+        text = reader.pages[0].extract_text()
+    assert (
+        "fontTools is required to fully parse the encoding of a CFF Type1 font or TrueType font in font dictionary"
+        in caplog.text
+    )
+
+    # Test with fontTools
+    pytest.importorskip("fontTools", reason="Requires fontTools")
+    font_data = reader.pages[0]["/Resources"]["/Font"]["/F1"]["/FontDescriptor"]["/FontFile2"].get_data()
+    crippled_font_data = BytesIO()
+    with TTFont(BytesIO(font_data)) as tt_font_object:
+        # We have two pathways in _derive_encoding_from_truetype_font_file(), one for
+        # a Windows Symbolic (3, 0) CMap, and one for a Mac Roman (1, 0) CMap. We first
+        # test the (3, 0) CMap pathway. The (3, 0) CMap in our test file's font defines
+        # a character code for "Ā", which is absent from its (1, 0) cmap.
+        cmap_table = tt_font_object["cmap"]
+        embedded_encoding = _derive_encoding_from_truetype_font_file(font_data)
+        assert "Ā" in embedded_encoding.values()
+
+        # Test that we only match glyph names from the Adobe Glyph List
+        win_sym = cmap_table.getcmap(3, 0)
+        glyph_name = win_sym.cmap[61477]
+        assert glyph_name == "uni0264"
+        resolved_char = _resolve_ttf_char_code(61477 & 0x00FF, win_sym.cmap[61477], "cp1252")
+        assert resolved_char == "%"  # 61477 & 0x00FF = 37, which decodes to % in WinAnsiEncoding (cp1252).
+
+        # Test the Mac Roman CMap pathway by emptying the Windows Symbolic CMap...
+        for key in win_sym.cmap:
+            win_sym.cmap[key] = ".notdef"
+        tt_font_object.save(crippled_font_data)
+        crippled_font_data.seek(0)
+        embedded_encoding = _derive_encoding_from_truetype_font_file(crippled_font_data.read())
+        assert "Ā" not in embedded_encoding.values()
+
+        # Test absent Mac Roman table
+        crippled_font_data.seek(0)
+        cmap_table.tables = [
+            table for table in cmap_table.tables
+            if table.platformID != 1
+        ]
+        tt_font_object.save(crippled_font_data)
+        crippled_font_data.seek(0)
+        assert _derive_encoding_from_truetype_font_file(crippled_font_data.read()) == {}
+
+        # Test that we don't raise an exception with a corrupted font
+        crippled_font_data_value = crippled_font_data.getvalue()
+        garbage_bytes = b"CORRUPT_HEADER!!" + crippled_font_data_value[16:]
+        _derive_encoding_from_truetype_font_file(garbage_bytes)
