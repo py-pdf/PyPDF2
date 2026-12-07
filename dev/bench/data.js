@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796634627524,
+  "lastUpdate": 1796636600710,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -135305,6 +135305,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0017504200838378138",
             "extra": "mean: 570.0290808000005 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "info@martin-thoma.de",
+            "name": "Martin Thoma",
+            "username": "MartinThoma"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "997412129c7d926d5151e9284f8957a54ebe388a",
+          "message": "MAINT: Give character codes their text in one Font method for both modes (#4602)\n\nPlain and layout mode each turned character codes into text with their\nown code. Font.decode() returned two strings for the same bytes, the\ncodes and the text of the font encoding, and every caller had to know\nwhich one to use: get_text_operands() took the widths from\n\"raw_characters or text\", while get_display_str() and TextStateParams\neach looked the encoded text up in the /ToUnicode map with their own\ncopy of the lookup.\n\nFont.decode() now returns only the character codes, which are the keys\nof both character_widths and character_map. The new\nFont.get_unicode_characters() gives each code its text: from the\n/ToUnicode map if the map has the code, else from the encoding\n(ISO 32000-2:2020, 9.10.2). Both modes call it, so a change to this rule\nis one edit, and the modes cannot give different text for the same\ncode. The rule has its own unit test on Font. The two tests of the\ndecode fallback, one for TextStateParams and one for get_text_operands(),\nare merged into one test that extracts a page in both modes.\n\nThis also fixes a bug that both copies had. The /ToUnicode map is keyed\nby codes, not by text, so a code that the map lacks was translated a\nsecond time whenever its text equals another code that the map has. In\narXiv 2201.00069, the math font NewTXMI has the comma at code 150 of its\nbuilt-in encoding, and its map lacks code 150. The \",\" was looked up as\ncode 44, which the map gives as U+1D44A, so \"1,2\" became \"1𝑊2\". Since\n7.2.0 (#4392), 89 periods, commas, \"<\" and \">\" of the paper were wrong\nin both modes.\n\nCodes that the map has get the same text as before, because\nget_encoding() makes the encoding map those codes to themselves.\nComposite fonts are not affected. Of 463 PDFs from resources/,\nsample-files/ and the test PDF cache (first 30 pages, plain, layout and\nvisitor_text), only the text of 2201.00069 changes. The extract_text()\ntime of the first 30 pages of GeoTopo, irbookonlinereading and\n2201.00069 stays the same.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T10:41:05+01:00",
+          "tree_id": "27f01b15bdd1540589ea0ea59a70bbf45c2b952a",
+          "url": "https://github.com/py-pdf/pypdf/commit/997412129c7d926d5151e9284f8957a54ebe388a"
+        },
+        "date": 1796636584171,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 8.214541091899978,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006370009772439751",
+            "extra": "mean: 121.73534574999678 msec\nrounds: 8"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 22.878916082105707,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016689031586684666",
+            "extra": "mean: 43.70836434782547 msec\nrounds: 23"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.3672881449832858,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006097470766925193",
+            "extra": "mean: 2.722657982999988 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 22.625918140705082,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0018549184655009495",
+            "extra": "mean: 44.19710147368355 msec\nrounds: 19"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.14413194649072086,
+            "unit": "iter/sec",
+            "range": "stddev: 0.04434720090088858",
+            "extra": "mean: 6.9380871093999925 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.5961133770982086,
+            "unit": "iter/sec",
+            "range": "stddev: 0.008049811806373083",
+            "extra": "mean: 626.521908999996 msec\nrounds: 5"
           }
         ]
       }
