@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796567948331,
+  "lastUpdate": 1796634516138,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -135239,6 +135239,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.006832808005991205",
             "extra": "mean: 350.70265080000524 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "149895554+Giriprasada@users.noreply.github.com",
+            "name": "GIRI PRASAD A",
+            "username": "Giriprasada"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b2ab0a70dcbad15e07ff7928fb88a522ca1f551d",
+          "message": "ROB: Reject non-positive image width or height (#4586)\n\nAvoid ZeroDivisionError when converting image XObjects with invalid /Width or /Height.",
+          "timestamp": "2026-12-07T10:06:33+01:00",
+          "tree_id": "7811d02169ba6bf49f2cf8c44706b6e5f94b6cdf",
+          "url": "https://github.com/py-pdf/pypdf/commit/b2ab0a70dcbad15e07ff7928fb88a522ca1f551d"
+        },
+        "date": 1796634499168,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 10.358955844598468,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006244015854198581",
+            "extra": "mean: 96.53482600000036 msec\nrounds: 9"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 28.949363499123,
+            "unit": "iter/sec",
+            "range": "stddev: 0.008812059708416649",
+            "extra": "mean: 34.543073806451545 msec\nrounds: 31"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.46568830775745956,
+            "unit": "iter/sec",
+            "range": "stddev: 0.004589252452719134",
+            "extra": "mean: 2.1473590454000004 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 26.05725794811618,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0013638195192881128",
+            "extra": "mean: 38.37702347619027 msec\nrounds: 21"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.17365795467507805,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02327701263195005",
+            "extra": "mean: 5.758446262199999 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.7542964625533874,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0017504200838378138",
+            "extra": "mean: 570.0290808000005 msec\nrounds: 5"
           }
         ]
       }
