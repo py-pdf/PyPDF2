@@ -3102,7 +3102,7 @@ class PdfWriter(PdfDocCommon):
         _ro = reader.root_object
         if import_outline and Core.OUTLINES in _ro:
             outline = self._get_filtered_outline(
-                node=_ro.get(Core.OUTLINES, None), pages=srcpages, reader=reader
+                node=_ro.get(Core.OUTLINES, None), pages=srcpages, reader=reader, is_root=True
             )
             self._insert_filtered_outline(
                 outline, outline_item_typ, None
@@ -3498,6 +3498,7 @@ class PdfWriter(PdfDocCommon):
         pages: dict[tuple[int, int], PageObject],
         reader: PdfReader,
         visited: set[int] | None = None,
+        is_root: bool = False,
     ) -> list[Destination]:
         """
         Extract outline item entries that are part of the specified page set.
@@ -3513,12 +3514,12 @@ class PdfWriter(PdfDocCommon):
             return new_outline
         node = node.get_object()
         if is_null_or_none(node):
-            node = DictionaryObject()
+            return new_outline
         if not isinstance(node, DictionaryObject):
             logger_warning("Outline node is not a dictionary: %(node)s", source=__name__, node=node)
             return new_outline
 
-        if node.get("/Type", "") == "/Outlines" or "/Title" not in node:
+        if is_root or node.get("/Type", "") == "/Outlines":
             node_id = id(node)
             if node_id in visited:
                 logger_warning("Detected cycle in outlines.", source=__name__)

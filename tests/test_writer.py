@@ -4980,6 +4980,35 @@ def test_get_filtered_outline__node_is_none() -> None:
     assert writer._get_filtered_outline(node=None, pages={}, reader=reader) == []
 
 
+@pytest.mark.parametrize("method", ["append", "merge"])
+@pytest.mark.parametrize("missing_title_index", [0, 1])
+def test_import_outline_item_without_title(method, missing_title_index) -> None:
+    source = PdfWriter()
+    for title in ("First", "Middle", "Last"):
+        page = source.add_blank_page(width=72, height=72)
+        item = source.add_outline_item(title=title, page_number=page)
+        if len(source.pages) - 1 == missing_title_index:
+            del item.get_object()["/Title"]
+    source.get_outline_root().pop("/Type", None)
+    input_stream = BytesIO()
+    source.write(input_stream)
+
+    writer = PdfWriter()
+    if method == "append":
+        writer.append(fileobj=input_stream)
+    else:
+        writer.add_blank_page(width=72, height=72)
+        writer.merge(position=0, fileobj=input_stream)
+    output_stream = BytesIO()
+    writer.write(output_stream)
+    reader = PdfReader(output_stream)
+
+    expected_titles = ["First", "Middle", "Last"]
+    expected_titles[missing_title_index] = ""
+    assert [item.title for item in reader.outline] == expected_titles
+    assert [reader.get_destination_page_number(item) for item in reader.outline] == [0, 1, 2]
+
+
 def _create_outline_item(**entries: Any) -> DictionaryObject:
     item = DictionaryObject({NameObject("/Title"): TextStringObject("Chapter")})
     for key, value in entries.items():
