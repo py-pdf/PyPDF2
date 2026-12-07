@@ -167,6 +167,7 @@ class PdfReader(PdfDocCommon):
 
         self._initialize_stream(stream)
         self._known_objects: set[tuple[int, int]] = set()
+        self._resolving_references: set[tuple[int, int]] = set()
 
         self._override_encryption = False
         self._encryption: Encryption | None = None
@@ -613,7 +614,7 @@ class PdfReader(PdfDocCommon):
             indirect_reference.idnum,
         )
         if key in self.resolved_objects:
-            return retval
+            return self._resolve_reference(retval)
 
         if (
             indirect_reference.generation == 0
@@ -680,21 +681,11 @@ class PdfReader(PdfDocCommon):
             if current_object in self._known_objects:
                 raise LimitReachedError(f"Detected loop with self reference for {indirect_reference!r}.")
             self._known_objects.add(current_object)
-            try:
-                retval = read_object(self.stream, self)
-                if isinstance(retval, IndirectObject):
-                    # The object body is itself an indirect reference
-                    # (e.g. "4 0 obj 5 0 R endobj"); follow the chain.
-                    retval = retval.get_object()
-            finally:
-                self._known_objects.remove(current_object)
+            retval = read_object(self.stream, self)
+            self._known_objects.remove(current_object)
 
             # override encryption is used for the /Encrypt dictionary
-            if (
-                not self._override_encryption
-                and self._encryption is not None
-                and retval is not None
-            ):
+            if not self._override_encryption and self._encryption is not None:
                 # if we don't have the encryption key:
                 if not self._encryption.is_decrypted():
                     raise FileNotDecryptedError("File has not been decrypted")
@@ -752,7 +743,22 @@ class PdfReader(PdfDocCommon):
             self.cache_indirect_object(
                 indirect_reference.generation, indirect_reference.idnum, retval
             )
-        return retval
+        return self._resolve_reference(retval)
+
+    def _resolve_reference(self, obj: PdfObject | None) -> PdfObject | None:
+        # An object body can itself be a bare indirect reference
+        # (e.g. "4 0 obj 5 0 R endobj"); follow the chain here so that the
+        # reference is resolved exactly once, after any decryption.
+        if not isinstance(obj, IndirectObject):
+            return obj
+        key = (obj.generation, obj.idnum)
+        if key in self._resolving_references:
+            raise LimitReachedError(f"Detected loop with indirect reference for {obj!r}.")
+        self._resolving_references.add(key)
+        try:
+            return obj.get_object()
+        finally:
+            self._resolving_references.remove(key)
 
     def read_object_header(self, stream: StreamType) -> tuple[int, int]:
         # Should never be necessary to read out whitespace, since the
@@ -808,7 +814,7 @@ class PdfReader(PdfDocCommon):
                 raise PdfReadError(msg % values)
             logger_warning(msg, source=__name__, **values)
         self.resolved_objects[(generation, idnum)] = obj
-        if obj is not None:
+        if obj is not None and not isinstance(obj, IndirectObject):
             obj.indirect_reference = IndirectObject(idnum, generation, self)
         return obj
 
