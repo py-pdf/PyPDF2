@@ -795,21 +795,28 @@ def test_xmp_metadata_with_cleartext_metadata():
     assert reader.xmp_metadata.stream.get_data().startswith(b"<?xpacket")
 
 
-@pytest.mark.parametrize("signature_type", ["/Sig", "/DocTimeStamp"])
+@pytest.mark.parametrize("signature_type", ["/Sig", "/DocTimeStamp", None])
 def test_crypt_filter_keeps_signature_contents(signature_type):
     """The /Contents of a signature dictionary is neither encrypted nor decrypted (ISO 32000-2, section 7.6.2)."""
     crypt = CryptRC4(b"secret key")
     crypt_filter = CryptFilter(crypt, crypt, crypt)
     signature_value = b"\x30\x82signature value"
+    signature = DictionaryObject(
+        {
+            NameObject("/Contents"): ByteStringObject(signature_value),
+            NameObject("/Name"): TextStringObject("Signer"),
+        }
+    )
+    if signature_type is None:
+        # /Type is optional, in which case /ByteRange identifies the dictionary.
+        signature[NameObject("/ByteRange")] = ArrayObject(
+            [NumberObject(0), NumberObject(1), NumberObject(2), NumberObject(3)]
+        )
+    else:
+        signature[NameObject("/Type")] = NameObject(signature_type)
     field = DictionaryObject(
         {
-            NameObject("/V"): DictionaryObject(
-                {
-                    NameObject("/Type"): NameObject(signature_type),
-                    NameObject("/Contents"): ByteStringObject(signature_value),
-                    NameObject("/Name"): TextStringObject("Signer"),
-                }
-            ),
+            NameObject("/V"): signature,
             # The /Contents of other dictionaries, like the text of an annotation, stay encrypted.
             NameObject("/Kids"): ArrayObject(
                 [

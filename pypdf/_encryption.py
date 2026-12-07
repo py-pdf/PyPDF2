@@ -69,8 +69,13 @@ def _is_signature_contents(dictionary: DictionaryObject, key: str) -> bool:
     Check whether the entry is the /Contents of a signature dictionary.
 
     This string holds the signature value and is never encrypted (ISO 32000-2, section 7.6.2).
+    /Type is optional for a signature dictionary (ISO 32000-2, table 255), so fall back to
+    /ByteRange, which only signature dictionaries carry.
     """
-    return key == "/Contents" and dictionary.get("/Type") in ("/Sig", "/DocTimeStamp")
+    return key == "/Contents" and (
+        dictionary.get("/Type") in ("/Sig", "/DocTimeStamp")
+        or (dictionary.get("/Type") is None and "/ByteRange" in dictionary)
+    )
 
 
 class CryptFilter:
