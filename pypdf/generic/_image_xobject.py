@@ -260,7 +260,10 @@ def _get_allocated_bytes_per_pixel(mode: str) -> int:
     try:
         bands = Image.getmodebands(mode)
     except KeyError:
-        # Pillow validates unsupported modes when it creates the image.
+        # Not a mode Pillow knows: _get_mode_and_invert_color() returns an empty
+        # mode when the color space is missing, and _handle_flate() builds an
+        # image from it. Keep the name length so that such data is still
+        # reported by Pillow instead of failing here.
         return len(mode)
     if bands > 1:
         return 4
@@ -444,9 +447,6 @@ def _handle_flate(
     Process image encoded using the zlib/deflate compression method, corresponds to the FlateDecode filter
     Returns img, image_format, extension, color inversion
     """
-    if not mode:
-        raise PdfReadError(f"ColorSpace field not found in {obj_as_text}")
-
     base: Any
     hival: Any
     lookup: Any
