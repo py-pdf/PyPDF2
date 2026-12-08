@@ -1623,6 +1623,24 @@ def test_extract_text__layout_gap_unit_ignores_canceling_spacing() -> None:
     assert extract(character_spacing=-0.5, word_spacing=0.5) == extract(character_spacing=0, word_spacing=0)
 
 
+def test_extract_text__layout_gap_without_space_code() -> None:
+    """
+    Layout mode turns a TJ gap into spaces for a font without a space code.
+
+    The page shows "a" and "b" through a Type0 font with a gap of 12 points in
+    the TJ array between them. The font gets no space code, as a Type0 font
+    whose ToUnicode CMap maps no code to U+0020 should (#3978), so the gap is
+    counted in the font's space width. ISO 32000-2:2020, 9.4.3.
+    """
+    content_stream = b"BT /F1 12 Tf 72 700 Td [<0001> -1000 <0002>] TJ ET"
+    page = PdfReader(_page_with_cid_font("ab", content_stream)).pages[0]
+
+    with mock.patch.object(Font, "_get_space_char", return_value=""):
+        text = page.extract_text(extraction_mode="layout")
+
+    assert re.fullmatch(r"a +b", text)
+
+
 @pytest.mark.enable_socket
 @pytest.mark.parametrize(
     ("url", "name", "page_number", "expected"),

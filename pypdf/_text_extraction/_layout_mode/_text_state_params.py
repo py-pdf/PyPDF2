@@ -81,13 +81,10 @@ class TextStateParams:
         # drawn, but never narrower than the space glyph. Producers set Tw to
         # -Tc to keep spaces at their width, which fails for a two-byte space
         # code (Tw does not apply to it), and a space narrowed by Tc would turn
-        # every gap into too many spaces.
-        space_glyph_tx = (
-            self.font.get_advance(
-                self.font.space_char, font_size=self.font_size, horizontal_scaling=self.Tz / 100.0
-            )
-            / 1000.0
-        )
+        # every gap into too many spaces. The width of the space glyph comes
+        # from space_width, not from space_char, so that a font without a
+        # space code still has a nonzero unit.
+        space_glyph_tx = self.font.space_width * self.font_size * (self.Tz / 100.0) / 1000.0
         self.space_tx = round(max(space_glyph_tx, self.word_tx(self.font.space_char)), 3)
         self.font_height = self.font_size * math.sqrt(
             self.transform[1] ** 2 + self.transform[3] ** 2
