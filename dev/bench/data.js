@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796724983035,
+  "lastUpdate": 1796725108992,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -186193,6 +186193,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.029370428129927927",
             "extra": "mean: 650.9532296000032 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "Stefan",
+            "username": "stefan6419846"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "976b5f51592475ad20466d121be5c820e89c607b",
+          "message": "SEC: Limit CMap work for /ToUnicode early (#4613)\n\nThis mostly limits memory usage. While I tried to include some more\nmemory-efficient parsing here as well, I delayed this for now, as this\nwould largely degrade performance for legitimate cases, which I want to\navoid for now.\n\nCo-Authored-By: Giriprasada <agireesh2002@gmail.com>",
+          "timestamp": "2026-12-08T11:14:10+01:00",
+          "tree_id": "818051163aa7d3b7455fe92785708376ea0b0baa",
+          "url": "https://github.com/py-pdf/pypdf/commit/976b5f51592475ad20466d121be5c820e89c607b"
+        },
+        "date": 1796725093592,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 51.72481621899311,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00926360879922376",
+            "extra": "mean: 19.33307980769209 msec\nrounds: 52"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 31.326644609452355,
+            "unit": "iter/sec",
+            "range": "stddev: 0.021815163592733208",
+            "extra": "mean: 31.921707941177484 msec\nrounds: 34"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.4622133759287737,
+            "unit": "iter/sec",
+            "range": "stddev: 0.03082203234195242",
+            "extra": "mean: 683.8947150000024 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 41.410988465835025,
+            "unit": "iter/sec",
+            "range": "stddev: 0.016093428612325916",
+            "extra": "mean: 24.14817991666685 msec\nrounds: 60"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.2676002810170113,
+            "unit": "iter/sec",
+            "range": "stddev: 0.025164787802159222",
+            "extra": "mean: 3.73691685299998 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.5246064716801315,
+            "unit": "iter/sec",
+            "range": "stddev: 0.052744772767440815",
+            "extra": "mean: 655.9069625999882 msec\nrounds: 5"
           }
         ]
       }
