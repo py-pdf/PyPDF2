@@ -225,7 +225,7 @@ def prepare_cm(ft: DictionaryObject) -> bytes:
         cm = cm.encode()
 
     # Estimate the required amount of structural items to decide whether
-    # the
+    # the actual splitting makes sense.
     structural_items = (
         # Regular split later on.
         cm.count(b"<")
