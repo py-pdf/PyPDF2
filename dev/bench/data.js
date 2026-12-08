@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796723432798,
+  "lastUpdate": 1796723606555,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -185929,6 +185929,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.017334018097915",
             "extra": "mean: 885.7311932000016 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "Stefan",
+            "username": "stefan6419846"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0cb24f681782d3ba56e65c316b0a65dca13c44a8",
+          "message": "SEC: Limit outline work in writer (#4610)\n\nPreviously, only the reader work would be limited.\n\nCo-authored-by: Giriprasada <agireesh2002@gmail.com>",
+          "timestamp": "2026-12-08T10:48:29+01:00",
+          "tree_id": "05ef2603bec6a095422739799477e5803a5f874b",
+          "url": "https://github.com/py-pdf/pypdf/commit/0cb24f681782d3ba56e65c316b0a65dca13c44a8"
+        },
+        "date": 1796723590145,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 34.35328651900557,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011261011466566016",
+            "extra": "mean: 29.10929641176431 msec\nrounds: 34"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 22.49289293385153,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006492762078395315",
+            "extra": "mean: 44.45848752941034 msec\nrounds: 17"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.0689257389982219,
+            "unit": "iter/sec",
+            "range": "stddev: 0.04080323423202309",
+            "extra": "mean: 935.5186834000108 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 34.14324075749205,
+            "unit": "iter/sec",
+            "range": "stddev: 0.017587064877279433",
+            "extra": "mean: 29.288373857146823 msec\nrounds: 49"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.22770259170848986,
+            "unit": "iter/sec",
+            "range": "stddev: 0.06260362428554649",
+            "extra": "mean: 4.391693535399997 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.087474347472448,
+            "unit": "iter/sec",
+            "range": "stddev: 0.06779338887366708",
+            "extra": "mean: 919.5619210000132 msec\nrounds: 5"
           }
         ]
       }
