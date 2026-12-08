@@ -974,7 +974,7 @@ def test_replace_image(tmp_path, monkeypatch):
     with pytest.raises(TypeError) as exc:
         i.replace(reader.pages[0].images[0])  # missing .image
     assert exc.value.args[0] == "new_image shall be a PIL Image"
-    i.indirect_reference = None  # to behave like an inline image
+    i._indirect_reference = None  # to behave like an inline image
     with pytest.raises(TypeError) as exc:
         i.replace(reader.pages[0].images[0].image)
     assert exc.value.args[0] == "Cannot replace an inline image."
