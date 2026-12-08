@@ -20,9 +20,12 @@ from pypdf.generic import (
     ArrayObject,
     ContentStream,
     DecodedStreamObject,
+    Destination,
     DictionaryObject,
     EmbeddedFile,
     EncodedStreamObject,
+    Fit,
+    IndirectObject,
     NameObject,
     NullObject,
     NumberObject,
@@ -119,8 +122,8 @@ def test_get_attachments__alternative_name_is_none():
             "pypdf._writer.PdfWriter.attachment_list",
             new_callable=mock.PropertyMock(return_value=[attachment])
     ), mock.patch(
-            "pypdf.generic._files.EmbeddedFile.content",
-            new_callable=mock.PropertyMock(return_value=b"content")
+            "pypdf.generic._files.EmbeddedFile._get_content",
+            return_value=b"content"
     ):
         assert dict(writer.attachments) == {"test.txt": [b"content"]}
 
@@ -1216,6 +1219,12 @@ def test_get_pages_showing_field__cyclic() -> None:
 
 @pytest.mark.timeout(5)
 def test_get_named_destinations__cyclic(caplog) -> None:
+    """
+    A destination name tree whose /Kids form a cycle is read once with a warning.
+
+    ISO 32000-2:2020, 7.9.6: the /Kids of a name tree node are its children,
+    so a node that is its own descendant is malformed.
+    """
     writer = PdfWriter()
 
     tree1 = TreeObject()
@@ -1224,9 +1233,54 @@ def test_get_named_destinations__cyclic(caplog) -> None:
     reference2 = writer._add_object(tree2)
     tree1[NameObject("/Kids")] = ArrayObject([reference2.indirect_reference])
     tree2[NameObject("/Kids")] = ArrayObject([reference1.indirect_reference])
+    writer.root_object[NameObject("/Names")] = DictionaryObject({NameObject("/Dests"): reference1})
 
-    assert writer._get_named_destinations(tree=tree1) == {}
+    assert writer._get_named_destinations() == {}
     assert caplog.messages == ["Detected cycle in destination tree."]
+
+
+def test_get_named_destinations__shared_kids(caplog) -> None:
+    """
+    Destination tree nodes that share a /Kids array are read without a warning.
+
+    ISO 32000-2:2020, 7.9.6: a name tree node lists its children in /Kids.
+    Several nodes referencing the same /Kids array is not a cycle.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    destination = ArrayObject([writer.pages[0].indirect_reference, NameObject("/Fit")])
+    leaf = DictionaryObject({NameObject("/Names"): ArrayObject([TextStringObject("a"), destination])})
+    shared_kids = writer._add_object(ArrayObject([writer._add_object(leaf)]))
+    nodes = [DictionaryObject({NameObject("/Kids"): shared_kids}) for _ in range(3)]
+    root = DictionaryObject({NameObject("/Kids"): ArrayObject(nodes)})
+    writer.root_object[NameObject("/Names")] = DictionaryObject(
+        {NameObject("/Dests"): writer._add_object(root)}
+    )
+
+    assert list(writer.named_destinations) == ["a"]
+    assert caplog.messages == []
+
+
+def test_get_named_destinations__shared_names() -> None:
+    """
+    Destination tree leaves that share a /Names array are read once.
+
+    ISO 32000-2:2020, 7.9.6: a leaf lists its keys and values in /Names. Here
+    ten leaves reference the same /Names array, so only one of them counts
+    against named_destinations_maximum_entries.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    destination = ArrayObject([writer.pages[0].indirect_reference, NameObject("/Fit")])
+    shared_names = writer._add_object(ArrayObject([TextStringObject("a"), destination]))
+    leaves = [DictionaryObject({NameObject("/Names"): shared_names}) for _ in range(10)]
+    root = DictionaryObject({NameObject("/Kids"): ArrayObject(leaves)})
+    writer.root_object[NameObject("/Names")] = DictionaryObject(
+        {NameObject("/Dests"): writer._add_object(root)}
+    )
+
+    with apply_configuration(named_destinations_maximum_entries=3):
+        assert list(writer.named_destinations) == ["a"]
 
 
 @pytest.mark.timeout(5)
@@ -1366,24 +1420,23 @@ def _create_writer_with_shared_outline_child(count: int) -> PdfWriter:
         for i in range(count)
     ]
     references = [writer._add_object(outline) for outline in outlines]
-    for outline, reference in zip(outlines, references[1:]):
+    for outline, reference in zip(outlines, references[1:], strict=False):
         outline[NameObject("/Next")] = reference
     writer.root_object[NameObject("/Outlines")] = DictionaryObject({NameObject("/First"): references[0]})
     return writer
 
 
-def _measure_get_outline_cpu_time(count: int, runs: int) -> float:
-    """Return the lowest CPU time of `runs` readings of an outline of `count` items."""
-    timings = []
-    for _ in range(runs):
-        writer = _create_writer_with_shared_outline_child(count)
-        start = time.process_time()
+def _measure_get_outline_cpu_time(count: int, *, reads: int = 1) -> float:
+    """Return the CPU time of reading an outline of `count` items, averaged over `reads` readings."""
+    writer = _create_writer_with_shared_outline_child(count)
+    start = time.process_time()
+    for _ in range(reads):
         outline = writer._get_outline()
-        timings.append(time.process_time() - start)
-        assert len(outline) == 2 * count
-        assert outline[-2]["/Title"] == f"Title{count - 1}"
-        assert outline[-1][0]["/Title"] == "Inner"
-    return min(timings)
+    cpu_time = (time.process_time() - start) / reads
+    assert len(outline) == 2 * count
+    assert outline[-2]["/Title"] == f"Title{count - 1}"
+    assert outline[-1][0]["/Title"] == "Inner"
+    return cpu_time
 
 
 @pytest.mark.slow
@@ -1397,18 +1450,19 @@ def test_get_outline__speed():
     quadratic time a ratio of about 64. The limit of 16 is twice the linear ratio.
 
     Before #4455, every item copied the set of visited items, which is quadratic.
-    Ratios measured with Python 3.13 on an Intel i7-6700HQ, three runs each:
+    Ratios measured with Python 3.12 on an Apple M1 Pro:
 
-    * before #4455: 52 to 53, and 23 to 24 with --cov=pypdf
-    * after #4455: 9.4 to 10.2, and 7.5 to 8.8 with --cov=pypdf
+    * before #4455: 50 to 54, and 27 to 29 with --cov=pypdf
+    * after #4455: 7.6 to 11.3, and 7.8 to 9.5 with --cov=pypdf
 
-    The small outline is read three times because a single short measurement is
-    noisy. The large one is read once to keep the test fast. The timeout only
-    guards against a hang.
+    The small outline is read eight times within one measurement, so both
+    measurements read 20,000 items. A single read of the small outline is too
+    short to measure: on Windows, process_time() only advances every 15.6 ms,
+    which made the ratio jump between runs. The timeout only guards against a hang.
     """
-    small = _measure_get_outline_cpu_time(2_500, runs=3)
-    large = _measure_get_outline_cpu_time(20_000, runs=1)
-    assert large / small < 32  # linear would be 8, quadratic would be 64
+    small = _measure_get_outline_cpu_time(2_500, reads=8)
+    large = _measure_get_outline_cpu_time(20_000)
+    assert large / small < 16  # linear would be 8, quadratic would be 64
 
 
 @pytest.mark.parametrize(
@@ -1658,6 +1712,72 @@ def test_get_named_destinations__node_entry_is_not_an_array(caplog, key, value, 
     assert expected in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("kid", "expected"),
+    [
+        pytest.param(NumberObject(5), "Destination tree kid is not a dictionary: 5", id="number"),
+        pytest.param(TextStringObject("x"), "Destination tree kid is not a dictionary: x", id="string"),
+    ],
+)
+def test_get_named_destinations__kid_is_not_a_dictionary(caplog, kid, expected):
+    """
+    A /Kids entry that is not a dictionary is skipped and the other kids are read.
+
+    ISO 32000-2:2020, 7.9.6: the /Kids array of a name tree node holds indirect
+    references to its kids, which are name tree nodes, so dictionaries.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    leaf = DictionaryObject(
+        {
+            NameObject("/Names"): ArrayObject(
+                [TextStringObject("dest1"), ArrayObject([writer.pages[0].indirect_reference, NameObject("/Fit")])]
+            )
+        }
+    )
+    writer.root_object[NameObject("/Names")] = DictionaryObject(
+        {NameObject("/Dests"): DictionaryObject({NameObject("/Kids"): ArrayObject([kid, writer._add_object(leaf)])})}
+    )
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+
+    assert list(PdfReader(stream).named_destinations) == ["dest1"]
+    assert expected in caplog.text
+
+
+def test_get_named_destinations__repeated_null_kid(caplog):
+    """
+    A /Kids array that references the same null object twice is read without a warning.
+
+    ISO 32000-2:2020, 7.3.9: a reference to the null object is equivalent to an
+    omitted entry, so reaching it again is no cycle.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    null_reference = writer._add_object(NullObject())
+    leaf = DictionaryObject(
+        {
+            NameObject("/Names"): ArrayObject(
+                [TextStringObject("dest1"), ArrayObject([writer.pages[0].indirect_reference, NameObject("/Fit")])]
+            )
+        }
+    )
+    writer.root_object[NameObject("/Names")] = DictionaryObject(
+        {
+            NameObject("/Dests"): DictionaryObject(
+                {NameObject("/Kids"): ArrayObject([null_reference, null_reference, writer._add_object(leaf)])}
+            )
+        }
+    )
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+
+    assert list(PdfReader(stream).named_destinations) == ["dest1"]
+    assert caplog.messages == []
+
+
 def test_get_named_destinations__names_is_not_a_dictionary():
     """A /Names entry that cannot hold /Dests simply yields no destinations."""
     writer = PdfWriter()
@@ -1868,6 +1988,20 @@ def test_xfa__entry_not_an_array(caplog, xfa, expected):
     """Iterating a non-array /XFA raised a TypeError or exhausted the iterator."""
     assert _generate_reader_with_xfa(xfa).xfa == {}
     assert expected in caplog.text
+
+
+@pytest.mark.parametrize("reference", [False, True])
+def test_xfa__null_acro_form(reference):
+    """A null /AcroForm, or a reference to the null object, is read as missing."""
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    null = writer._add_object(NullObject()) if reference else NullObject()
+    writer.root_object[NameObject("/AcroForm")] = null
+    data = BytesIO()
+    writer.write(data)
+    data.seek(0)
+
+    assert PdfReader(data).xfa is None
 
 
 def test_xfa__array_with_a_trailing_tag(caplog):
@@ -2270,3 +2404,106 @@ def test_named_destinations__entries_without_destination_are_skipped():
         NameObject("/present"): with_destination,
     })
     assert list(writer.named_destinations) == ["/present"]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.parametrize(
+    ("path", "name", "expected_type"),
+    [
+        pytest.param(
+            RESOURCE_ROOT / "outlines-with-invalid-destinations.pdf", "section.1", IndirectObject, id="page-reference"
+        ),
+        pytest.param(
+            RESOURCE_ROOT / "outlines-with-invalid-destinations.pdf", "section.6", NullObject, id="invalid-page"
+        ),
+        pytest.param(
+            "central.pdf",
+            "/file:///tmp/wktemp-794fd81a-d773-4e42-8327-b35c3883952d.html#top",
+            NumberObject,
+            id="page-number",
+        ),
+    ],
+)
+def test_destination_page__first_element_of_destination_array(
+    path: Path | str, name: str, expected_type: type
+) -> None:
+    """
+    Destination.page returns the page entry of the destination array as it is.
+
+    ISO 32000-2:2020, 12.3.2.2: the first element of an explicit destination is an indirect
+    reference to the page object, or a page number in a remote or embedded go-to action. Files that
+    do not follow this give other objects: section.6 of outlines-with-invalid-destinations.pdf
+    points to null, and the named destinations of central.pdf (#471) hold page numbers.
+    """
+    if isinstance(path, str):
+        url = "https://github.com/py-pdf/pypdf/files/10704333/central.pdf"
+        source: Path | BytesIO = BytesIO(get_data_from_url(url=url, name=path))
+    else:
+        source = path
+    reader = PdfReader(source)
+
+    page = reader.named_destinations[name].page
+
+    assert type(page) is expected_type
+
+
+@pytest.mark.parametrize(
+    "create_document",
+    [
+        pytest.param(PdfReader, id="reader"),
+        pytest.param(lambda path: PdfWriter(clone_from=path), id="writer"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("get_page", "expected"),
+    [
+        pytest.param(lambda document: document.pages[1].indirect_reference, 1, id="page-reference"),
+        pytest.param(lambda document: document.pages[1], 1, id="page-object"),
+        pytest.param(lambda _: DictionaryObject({NameObject("/Type"): NameObject("/Page")}), None,
+                     id="direct-page-dictionary"),
+    ],
+)
+def test_get_destination_page_number__page_given_as_object(create_document, get_page, expected) -> None:
+    """
+    The page number of a destination is found when it was built with the page object.
+
+    Destination() accepts the page dictionary as well as its reference, and keeps the
+    reference of a PageObject of the document; a dictionary that is no object of the
+    document has no page number. ISO 32000-2:2020, 12.3.2.2, Table 149.
+    """
+    document = create_document(RESOURCE_ROOT / "pdflatex-outline.pdf")
+    destination = Destination("Destination", get_page(document), Fit.fit())
+
+    assert document.get_destination_page_number(destination) == expected
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "/Names",
+        "/Dests"
+    ]
+)
+def test_named_destinations__names_limit(key: str) -> None:
+    writer = PdfWriter()
+
+    names = [TextStringObject(f"name{i}") for i in range(3)]
+    if key == "/Names":
+        tree = TreeObject()
+        tree[NameObject(key)] = ArrayObject(
+            item
+            for name in names
+            for item in (name, NullObject())
+        )
+    else:
+        tree = DictionaryObject({
+            name: NullObject() for name in names
+        })
+    writer.root_object[NameObject("/Names")] = DictionaryObject({NameObject("/Dests"): writer._add_object(tree)})
+
+    with apply_configuration(named_destinations_maximum_entries=2), pytest.raises(
+            expected_exception=LimitReachedError,
+            match=r"^Maximum named destination entry limit exceeded: 4 > 2\.$",
+    ):
+        _ = writer.named_destinations

@@ -13,6 +13,7 @@ import pytest
 from pypdf import PdfReader, PdfWriter, apply_configuration
 from pypdf._crypt_providers import crypt_provider
 from pypdf._reader import convert_to_int
+from pypdf._utils import get_stream_data
 from pypdf.constants import ImageAttributes, PageAttributes, UserAccessPermissions
 from pypdf.errors import (
     EmptyFileError,
@@ -256,7 +257,7 @@ def test_get_images(src, expected_images):
     images_extracted = page.images
 
     assert len(images_extracted) == len(expected_images)
-    for image, expected_image in zip(images_extracted, expected_images):
+    for image, expected_image in zip(images_extracted, expected_images, strict=True):
         assert image.name == expected_image
         assert (
             image.name.split(".")[-1].upper()
@@ -1056,6 +1057,39 @@ def test_get_destination_page_number():
             reader.get_destination_page_number(outline_item)
 
 
+def test_get_destination_page_number__page_as_direct_object_in_kids():
+    """
+    A page written as a direct object in /Kids has no indirect reference.
+
+    Building the page number map skips such pages when resolving an
+    outline destination.
+    """
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>",
+        b"<< /Type /Pages /Kids [<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>] /Count 1 >>",
+        b"<< /Type /Outlines /First 4 0 R /Last 4 0 R /Count 1 >>",
+        b"<< /Title (Chapter 1) /Parent 3 0 R /Dest [0 /Fit] >>",
+    ]
+    pdf_data = b"%PDF-1.7\n"
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf_data))
+        pdf_data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(pdf_data)
+    pdf_data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    pdf_data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    pdf_data += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1,
+        xref,
+    )
+
+    reader = PdfReader(BytesIO(pdf_data))
+    assert len(reader.pages) == 1
+    # The inline page cannot be addressed by an indirect reference, thus the
+    # destination cannot be resolved to a page number - but it must not crash.
+    assert reader.get_destination_page_number(reader.outline[0]) is None
+
+
 def test_do_not_get_stuck_on_large_files_without_start_xref():
     """
     Tests for the absence of a DoS bug, where a large file without an
@@ -1345,7 +1379,7 @@ def _make_form_topname_reader(font_id: int = 6, generation: int = 0, compressed:
     entries[1] = (1, xref_offset, 0)
     size = max(entries) + 1
     free_ids = [number for number in range(size) if number not in entries]
-    for number, following in zip(free_ids, [*free_ids[1:], 0]):
+    for number, following in zip(free_ids, [*free_ids[1:], 0], strict=True):
         entries[number] = (0, following, 65535 if number == 0 else 0)
     xref = b"".join(struct.pack(">BIH", *entries[number]) for number in range(size))
     data.extend(b"1 0 obj\n" + make_stream(xref, b"/Type /XRef /Root 2 0 R /Size %d /W [1 4 2]" % size) + b"\nendobj\n")
@@ -1630,7 +1664,7 @@ def get_outline_property(outline, attribute_name: str):
             else:
                 results.append(get_outline_property(outline_item, attribute_name))
     else:
-        raise ValueError(f"got {type(outline)}")
+        raise TypeError(f"got {type(outline)}")
     return results
 
 
@@ -3167,6 +3201,73 @@ def test_load_recovery_cache():
         assert reader._load_recovery_cache(b"") == {1: (10, 0), 2: (30, 0), 3: (42, 1)}
 
 
+def test_get_object__missing_ids_scan_stream_once(caplog):
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    buffer.seek(0)
+    reader = PdfReader(buffer)
+    with mock.patch("pypdf._reader.get_stream_data", wraps=get_stream_data) as mocked:
+        for number in range(90001, 90006):
+            reader.get_object(number)
+        assert mocked.call_count == 1
+
+    missing_warnings = [
+        message
+        for message in caplog.messages
+        if message.startswith("Object ") and message.endswith(" not defined.")
+    ]
+    assert missing_warnings == [
+        "Object 90001 0 not defined.",
+        "Object 90002 0 not defined.",
+        "Object 90003 0 not defined.",
+        "Object 90004 0 not defined.",
+        "Object 90005 0 not defined.",
+    ]
+
+
+def test_get_object__recovers_object_missing_from_xref(caplog):
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    orphan = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Action"),
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("1"),
+            }
+        )
+    )
+    orphan_id = orphan.idnum
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    buffer.seek(0)
+    reader = PdfReader(buffer)
+    for generation_map in reader.xref.values():
+        generation_map.pop(orphan_id, None)
+
+    recovered = reader.get_object(orphan_id)
+    assert isinstance(recovered, DictionaryObject)
+    assert recovered.get("/Type") == "/Action"
+    assert f"Object {orphan_id} 0 found" in caplog.messages
+    assert reader.get_object(orphan_id) is recovered
+
+
+def test_get_object__missing_id__strict_raises():
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    buffer.seek(0)
+    reader = PdfReader(buffer, strict=True)
+    with pytest.raises(expected_exception=PdfReadError, match=r"^Could not find object\.$"):
+        reader.get_object(90001)
+
+
 def test_flatten_rejects_typeless_non_page_kid_strict():
     """A /Kids entry resolving to a typeless non-page dictionary (here a
     linearization parameter dictionary) must not be counted as a page in strict
@@ -3877,6 +3978,33 @@ def test_read_xref__unreadable_xref_stm(caplog: pytest.LogCaptureFixture) -> Non
     assert "XRef object at 1008 can not be read, some object may be missing" in caplog.messages
 
 
+def test_read_xref__invalid_subsection_header(caplog: pytest.LogCaptureFixture) -> None:
+    """
+    A xref subsection header that does not start with an object number raises a
+    PdfReadError in strict mode and is repaired by rebuilding the xref table
+    with a warning in non-strict mode.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buffer = BytesIO()
+    writer.write(buffer)
+    # The xref subsection header "0 N" with its first number replaced by a name.
+    broken = buffer.getvalue().replace(b"xref\n0 ", b"xref\n/0 ", 1)
+
+    with pytest.raises(
+        PdfReadError,
+        match=r"^Invalid xref subsection header: expected an object number, got '/0'$",
+    ):
+        PdfReader(BytesIO(broken), strict=True)
+
+    reader = PdfReader(BytesIO(broken), strict=False)
+    assert len(reader.pages) == 1
+    assert (
+        "Invalid xref subsection header: expected an object number, got /0. "
+        "Rebuilding xref table."
+    ) in caplog.messages
+
+
 @pytest.mark.samples
 def test_read_xref__prev_pointing_to_nowhere() -> None:
     """
@@ -4007,3 +4135,35 @@ def test_rebuild_xref_table__maximum_entries_from_objstm() -> None:
         match=r"^Maximum xref rebuild entry limit exceeded: 3 > 2\.$",
     ):
         reader._rebuild_xref_table(BytesIO(bytes(pdf_data)))
+
+
+
+def test_reader_does_not_copy_the_stream() -> None:
+    """This test is a regression test for issue #4369."""
+    # tracemalloc is not available on PyPy (its `_tracemalloc` C module is
+    # missing), so this test is skipped there.
+    tracemalloc = pytest.importorskip("tracemalloc", reason="Requires tracemalloc")
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    # Pad well past PdfReader's ~3 KB fixed overhead so a full-stream copy stands out.
+    writer.add_metadata({"/Padding": "x" * 100_000})
+    buffer = BytesIO()
+    writer.write(buffer)
+    data = buffer.getvalue()
+
+    # Trigger any one-time lazy imports before starting tracemalloc.
+    PdfReader(BytesIO(data))
+
+    stream = BytesIO(data)
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        reader = PdfReader(stream)
+        after, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert len(reader.pages) == 1
+    # Without copying, retained memory is a few KB; a getbuffer() copy retains >= len(data),
+    # so len(data) // 2 cleanly separates normal overhead from a copied stream.
+    assert after - before < len(data) // 2

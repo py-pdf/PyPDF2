@@ -180,6 +180,7 @@ class _XmpBuilder(ExpatBuilderNS):
     def __init__(self, options: Options | None = None) -> None:
         super().__init__(options=options)
         self._element_count = 0
+        self._depth = 0
         self._configuration = get_configuration()
 
     def custom_entity_declaration_handler(
@@ -197,12 +198,21 @@ class _XmpBuilder(ExpatBuilderNS):
         raise ExpatError(f"Forbidden entities: {entity_name!r}")
 
     def start_element_handler(self, name: str, attributes: list[str]) -> None:
+        self._depth += 1
+        if self._depth > self._configuration.xmp_maximum_nesting_depth:
+            raise LimitReachedError(
+                f"XMP metadata exceeds nesting depth limit of {self._configuration.xmp_maximum_nesting_depth}."
+            )
         self._element_count += 1
         if self._element_count > self._configuration.xmp_maximum_element_count:
             raise LimitReachedError(
                 f"XMP metadata exceeds limit of {self._configuration.xmp_maximum_element_count} elements."
             )
         super().start_element_handler(name=name, attributes=attributes)
+
+    def end_element_handler(self, name: str) -> None:
+        super().end_element_handler(name=name)
+        self._depth -= 1
 
     def install(self, parser: XMLParserType) -> None:
         super().install(parser)
@@ -231,9 +241,11 @@ class XmpInformation(PdfObject):
                     f"XMP stream size {length} exceeds limit of {configuration.xmp_maximum_input_length}."
                 )
             doc_root: Document = _XmpBuilder().parseString(data)
-        except (AttributeError, ExpatError) as exception:
+            rdf_roots = doc_root.getElementsByTagNameNS(RDF_NAMESPACE, "RDF")
+        except LimitReachedError:
+            raise
+        except (AttributeError, ExpatError, RecursionError) as exception:
             raise PdfReadError(f"XML in XmpInformation was invalid: {exception}") from exception
-        rdf_roots = doc_root.getElementsByTagNameNS(RDF_NAMESPACE, "RDF")
         if not rdf_roots:
             raise PdfReadError(
                 "XML in XmpInformation was invalid: Missing rdf:RDF root element"

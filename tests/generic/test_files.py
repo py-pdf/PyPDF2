@@ -2,14 +2,15 @@
 import datetime
 import shutil
 import subprocess
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 
 import pytest
 
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter, apply_configuration
 from pypdf.constants import AFRelationship
-from pypdf.errors import PdfReadError, PyPdfError
+from pypdf.errors import LimitReachedError, PdfReadError, PyPdfError
 from pypdf.generic import (
     ArrayObject,
     ByteStringObject,
@@ -713,6 +714,113 @@ def test_embedded_file__load__nested_kids_and_cycle() -> None:
     assert [attachment.name for attachment in EmbeddedFile._load(writer.root_object, strict=True)] == ["a.txt"]
 
 
+def _create_writer_with_two_attachments_named_a() -> tuple[PdfWriter, DictionaryObject, ArrayObject, ArrayObject]:
+    """
+    Create a writer with two attachments named a.txt.
+
+    Return the writer, its /EmbeddedFiles tree root without /Names, and the
+    two /Names pairs it had.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.add_attachment("a.txt", b"shared")
+    writer.add_attachment("a.txt", b"other")
+    names = writer.root_object["/Names"]
+    assert isinstance(names, DictionaryObject)
+    files = names["/EmbeddedFiles"]
+    assert isinstance(files, DictionaryObject)
+    pairs = files["/Names"]
+    assert isinstance(pairs, ArrayObject)
+    del files["/Names"]
+    return writer, files, ArrayObject(pairs[:2]), ArrayObject(pairs[2:])
+
+
+def test_embedded_file__load__shared_names_array() -> None:
+    """
+    A /Names array shared by several name tree leaves lists its files once.
+
+    ISO 32000-2:2020, 7.9.6 (Name trees): the /Names array of a leaf holds its
+    key-value pairs. A file referencing one indirect /Names array from many
+    leaves would otherwise multiply its attachments. A different leaf with the
+    same key is still listed.
+    """
+    writer, files, shared, other = _create_writer_with_two_attachments_named_a()
+    shared_ref = writer._add_object(shared)
+    files[NameObject("/Kids")] = ArrayObject(
+        [DictionaryObject({NameObject("/Names"): shared_ref}) for _ in range(3)]
+        + [DictionaryObject({NameObject("/Names"): other})]
+    )
+    stream = BytesIO()
+    writer.write(stream)
+
+    reader = PdfReader(stream)
+
+    assert len(list(reader.attachment_list)) == 2
+    assert dict(reader.attachments) == {"a.txt": [b"shared", b"other"]}
+
+
+def test_embedded_file__load__shared_kids_array() -> None:
+    """
+    A /Kids array shared by name tree nodes lists its leaves once, in order.
+
+    ISO 32000-2:2020, 7.9.6 (Name trees): intermediate nodes reference their
+    children through /Kids. Here two intermediate nodes reference the same
+    indirect /Kids array, followed by a third leaf.
+    """
+    writer, files, first, second = _create_writer_with_two_attachments_named_a()
+    files[NameObject("/Names")] = ArrayObject()
+    writer.add_attachment("b.txt", b"b")
+    third = files["/Names"]
+    del files["/Names"]
+    kids_ref = writer._add_object(
+        ArrayObject(
+            [
+                writer._add_object(DictionaryObject({NameObject("/Names"): first})),
+                writer._add_object(DictionaryObject({NameObject("/Names"): second})),
+            ]
+        )
+    )
+    files[NameObject("/Kids")] = ArrayObject(
+        [
+            DictionaryObject({NameObject("/Kids"): kids_ref}),
+            DictionaryObject({NameObject("/Kids"): kids_ref}),
+            DictionaryObject({NameObject("/Names"): third}),
+        ]
+    )
+    stream = BytesIO()
+    writer.write(stream)
+
+    reader = PdfReader(stream)
+
+    assert [(attachment.name, attachment.content) for attachment in reader.attachment_list] == [
+        ("a.txt", b"shared"),
+        ("a.txt", b"other"),
+        ("b.txt", b"b"),
+    ]
+
+
+def test_embedded_file__create__shared_names_array() -> None:
+    """
+    Adding an attachment keeps one copy of a shared /Names array.
+
+    ISO 32000-2:2020, 7.9.6 (Name trees): adding an attachment flattens the
+    /Kids-based tree into a single /Names array on the root node.
+    """
+    writer, files, shared, other = _create_writer_with_two_attachments_named_a()
+    shared_ref = writer._add_object(shared)
+    files[NameObject("/Kids")] = ArrayObject(
+        [writer._add_object(DictionaryObject({NameObject("/Names"): shared_ref})) for _ in range(3)]
+        + [writer._add_object(DictionaryObject({NameObject("/Names"): other}))]
+    )
+
+    writer.add_attachment("b.txt", b"b")
+
+    flattened = files["/Names"]
+    assert isinstance(flattened, ArrayObject)
+    assert [name for name in flattened if isinstance(name, str)] == ["a.txt", "a.txt", "b.txt"]
+    assert dict(writer.attachments) == {"a.txt": [b"shared", b"other"], "b.txt": [b"b"]}
+
+
 def test_embedded_file__create__neither_kids_nor_names() -> None:
     writer = PdfWriter()
     writer.add_blank_page(100, 100)
@@ -815,3 +923,99 @@ def test_embedded_file__order() -> None:
         "test.txt", attachment4.pdf_object.indirect_reference,
         "xyz.txt", attachment3.pdf_object.indirect_reference,
     ]
+
+
+def test_embedded_file__load__maximum_count() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=10, height=10)
+    for i in range(10):
+        writer.add_attachment(f"f{i:02d}.txt", b"content")
+
+    with apply_configuration(embedded_files_maximum_count=10):
+        assert len(list(writer.attachments)) == 10
+
+    with apply_configuration(embedded_files_maximum_count=9), \
+            pytest.raises(
+                expected_exception=LimitReachedError, match=r"^Maximum embedded file entry limit exceeded\.$"
+            ):
+        assert len(list(writer.attachments)) == 10
+
+
+def test_embedded_file__get_names_array__maximum_count__flat() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=10, height=10)
+    for i in range(10):
+        writer.add_attachment(f"f{i:02d}.txt", b"content")
+
+    with apply_configuration(embedded_files_maximum_count=10):
+        # We check on get, not during writing.
+        # `test1.txt` is the 11th entry and will only be detected when attempting to write the 12th,
+        # as inserting the 11th entry will only load and check the existing 10 entries.
+        writer.add_attachment("test1.txt", b"content")
+
+        with pytest.raises(
+                expected_exception=LimitReachedError, match=r"^Maximum embedded file entry limit reached\.$"
+        ):
+            writer.add_attachment("test2.txt", b"content")
+
+
+@pytest.mark.parametrize(
+    ("maximum_count", "exception_message"),
+    [
+        pytest.param(10, None, id="at-limit"),
+        pytest.param(9, r"^Maximum name tree entry limit reached\.$", id="over-limit"),
+    ]
+)
+def test_embedded_file__get_names_array__maximum_count__tree(maximum_count: int, exception_message: str | None) -> None:
+    names_leaf = ArrayObject()
+    for i in range(10):
+        names_leaf.append(TextStringObject(f"f{i:02d}.txt"))
+        names_leaf.append(
+            DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Filespec"),
+                    NameObject("/F"): TextStringObject(f"f{i:02d}.txt"),
+                }
+            )
+        )
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    writer.root_object[NameObject("/Names")] = DictionaryObject(
+        {
+            NameObject("/EmbeddedFiles"): DictionaryObject(
+                {NameObject("/Kids"): ArrayObject([DictionaryObject({NameObject("/Names"): names_leaf})])}
+            )
+        }
+    )
+
+    context = (
+        pytest.raises(expected_exception=LimitReachedError, match=exception_message) if exception_message
+        else nullcontext()
+    )
+    with apply_configuration(embedded_files_maximum_count=maximum_count), context:
+        writer.add_attachment("extra.txt", b"content")
+
+
+def test_attachments__content_limit() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=10, height=10)
+    for i in range(10):
+        writer.add_attachment(f"f{i:02d}.txt", b"AAAAABBBBB")
+
+    with apply_configuration(embedded_files_maximum_output_length=100):
+        _ = list(writer.attachments.items())
+
+    # Reset between each call.
+    with apply_configuration(embedded_files_maximum_output_length=100):
+        _ = list(writer.attachments.items())
+
+    # Exceed limit.
+    seen_names: set[str] = set()
+    with apply_configuration(embedded_files_maximum_output_length=99), \
+            pytest.raises(
+                expected_exception=LimitReachedError, match=r"^Maximum aggregate attachment content size exceeded\.$"
+            ):
+        for name, content in writer.attachments.items():
+            seen_names.add(name)
+            assert content == [b"AAAAABBBBB"]
+    assert seen_names == {f"f{i:02d}.txt" for i in range(9)}

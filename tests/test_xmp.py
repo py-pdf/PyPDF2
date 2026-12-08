@@ -2,6 +2,8 @@
 import re
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from unittest import mock
+from xml.dom.minidom import Document
 
 import pytest
 
@@ -1112,6 +1114,51 @@ def test_xmp_information__element_limit():
     with pytest.raises(
             expected_exception=LimitReachedError,
             match=r"^XMP metadata exceeds limit of 100000 elements\.$"
+    ):
+        XmpInformation(stream)
+
+
+def test_xmp_information__nesting_depth_limit() -> None:
+    stream = ContentStream(pdf=None, stream=None)
+    depth = 150
+    inner = b"<a/>"
+    for index in range(depth):
+        inner = b"<n%d>%s</n%d>" % (index, inner, index)
+    stream.set_data(
+        b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        b"<dc:description>%s</dc:description>"
+        b"</rdf:Description></rdf:RDF></x:xmpmeta>"
+        % inner
+    )
+
+    with pytest.raises(
+        expected_exception=LimitReachedError,
+        match=r"^XMP metadata exceeds nesting depth limit of 100\.$",
+    ):
+        XmpInformation(stream)
+
+
+def test_xmp_information__recursion_during_namespace_walk_is_pdf_read_error() -> None:
+    stream = ContentStream(pdf=None, stream=None)
+    stream.set_data(
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about=""/>'
+        b"</rdf:RDF></x:xmpmeta>"
+    )
+
+    def raise_recursion_error(*_args: object) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    with (
+        mock.patch.object(Document, "getElementsByTagNameNS", raise_recursion_error),
+        pytest.raises(
+            expected_exception=PdfReadError,
+            match=r"^XML in XmpInformation was invalid:",
+        ),
     ):
         XmpInformation(stream)
 

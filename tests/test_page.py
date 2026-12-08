@@ -5,11 +5,12 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 from random import shuffle
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -510,6 +511,22 @@ def test_page_rotation():
     assert math.isclose(page.mediabox.bottom, 0, abs_tol=0.1)
     assert math.isclose(page.mediabox.right, 792, abs_tol=0.1)
     assert math.isclose(page.mediabox.top, 612, abs_tol=0.1)
+
+
+@pytest.mark.parametrize("indirect", [False, True], ids=["direct", "indirect"])
+def test_page_rotation__null(indirect):
+    """A null /Rotate is the same as a missing one, so the page is not rotated."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(100, 200)
+    null = NullObject()
+    page[NameObject("/Rotate")] = writer._add_object(null) if indirect else null
+
+    assert page.rotation == 0
+    page.transfer_rotation_to_content()
+    assert page.mediabox == RectangleObject((0, 0, 100, 200))
+
+    page.rotate(90)
+    assert page.rotation == 90
 
 
 def test_page_indirect_rotation():
@@ -1282,7 +1299,7 @@ def test_merge_page__annotation__rectangle_encloses_quad_points() -> None:
     assert annotation["/QuadPoints"] == [0, 30, 10, 40, 10, 20, 20, 30]
     left, bottom, right, top = annotation["/Rect"]
     quads = annotation["/QuadPoints"]
-    assert all(left <= x <= right and bottom <= y <= top for x, y in zip(quads[::2], quads[1::2]))
+    assert all(left <= x <= right and bottom <= y <= top for x, y in zip(quads[::2], quads[1::2], strict=True))
 
 
 def test_merge_page__annotation__rectangle_repeated_merge() -> None:
@@ -1397,7 +1414,7 @@ def test_merge_resources(apage1, apage2, expected_result, expected_renames):
 
         # Assert
         assert result == expected_result
-    assert renames == expected_renames
+        assert renames == expected_renames
 
 
 def test_merge_page_resources_smoke_test():
@@ -2074,7 +2091,7 @@ def test_get_rectangle__value_is_not_an_array(value, expected):
     stream.seek(0)
 
     with pytest.raises(
-        ValueError, match=f"Expected an array of four values for /MediaBox, {expected}"
+        TypeError, match=f"Expected an array of four values for /MediaBox, {expected}"
     ):
         _ = PdfReader(stream).pages[0].mediabox
 
@@ -2380,6 +2397,99 @@ def test_scale__viewport_bounding_box(as_array: bool) -> None:
     assert scaled_viewport["/BBox"] == RectangleObject((0, 0, 20, 60))
 
 
+def create_viewport(*box: float) -> DictionaryObject:
+    return DictionaryObject({NameObject("/BBox"): RectangleObject(box)})
+
+
+@pytest.mark.parametrize(
+    ("viewports", "expected", "warns"),
+    [
+        pytest.param(lambda _writer: ArrayObject(), [], False, id="empty-array"),
+        pytest.param(
+            lambda writer: ArrayObject([writer._add_object(create_viewport(0, 0, 10, 20))]),
+            [(0, 0, 20, 60)],
+            False,
+            id="indirect-viewport",
+        ),
+        pytest.param(
+            lambda writer: writer._add_object(ArrayObject([create_viewport(0, 0, 10, 20)])),
+            [(0, 0, 20, 60)],
+            False,
+            id="indirect-array",
+        ),
+        pytest.param(
+            lambda writer: ArrayObject(
+                [DictionaryObject({NameObject("/BBox"): writer._add_object(RectangleObject((0, 0, 10, 20)))})]
+            ),
+            [(0, 0, 20, 60)],
+            False,
+            id="indirect-bbox",
+        ),
+        pytest.param(
+            lambda _writer: ArrayObject([create_viewport(0, 0, 10, 20), create_viewport(5, 5, 15, 25)]),
+            [(0, 0, 20, 60), (10, 15, 30, 75)],
+            False,
+            id="two-viewports",
+        ),
+        pytest.param(
+            lambda _writer: ArrayObject([DictionaryObject(), create_viewport(0, 0, 10, 20)]),
+            [(0, 0, 20, 60)],
+            True,
+            id="viewport-without-bbox",
+        ),
+        pytest.param(
+            lambda _writer: ArrayObject(
+                [DictionaryObject({NameObject("/BBox"): ArrayObject([NumberObject(1), NumberObject(2)])})]
+            ),
+            [(1, 2)],
+            True,
+            id="bbox-with-two-values",
+        ),
+        pytest.param(
+            lambda _writer: ArrayObject([NullObject(), create_viewport(0, 0, 10, 20)]),
+            [(0, 0, 20, 60)],
+            True,
+            id="null-viewport",
+        ),
+    ],
+)
+def test_scale__viewports(caplog, viewports, expected, warns) -> None:
+    """
+    scale() scales the /BBox of every viewport and leaves other viewports alone.
+
+    Bluebeam Revu writes an empty /VP array on every page; the viewports of
+    other writers are indirect objects, and a page can have several of them.
+    """
+    writer = PdfWriter()
+    page = writer.add_blank_page(100, 100)
+    page[NameObject("/VP")] = viewports(writer)
+
+    page.scale(2, 3)
+
+    boxes = [
+        tuple(entry.get_object()["/BBox"])
+        for entry in page["/VP"]
+        if isinstance(entry.get_object(), DictionaryObject) and "/BBox" in entry.get_object()
+    ]
+    assert boxes == expected
+    assert ("Not scaling the viewport without a valid /BBox" in caplog.text) is warns
+
+
+@pytest.mark.enable_socket
+def test_scale__page_with_empty_viewport_array() -> None:
+    """A plan set page with /VP [] (see #2958) can be scaled."""
+    url = "https://github.com/user-attachments/files/17822279/C0.00.-.COVER.SHEET.pdf"
+    name = "iss2958.pdf"
+    page = PdfWriter(clone_from=BytesIO(get_data_from_url(url=url, name=name))).pages[0]
+    assert page["/VP"] == []
+    width = page.mediabox.width
+
+    page.scale_by(0.5)
+
+    assert page.mediabox.width == width / 2
+    assert page["/VP"] == []
+
+
 def test_extract_text__visitor_receives_text_without_end_operator() -> None:
     """
     visitor_text receives the text of a text object that is not closed.
@@ -2509,3 +2619,205 @@ def test_get_fonts__resources_are_null(caplog):
     assert embedded == set()
     assert unembedded == set()
     assert "Resources are not a dictionary" not in caplog.text
+
+
+def _get_kid_widths(node: DictionaryObject) -> list[int]:
+    widths = []
+    for kid in cast(ArrayObject, node["/Kids"]):
+        kid = cast(DictionaryObject, kid.get_object())
+        if kid["/Type"] == "/Pages":
+            widths.extend(_get_kid_widths(kid))
+        else:
+            widths.append(int(kid["/MediaBox"][2]))
+    return widths
+
+
+def _create_nested_reader(mutate: Callable[[DictionaryObject, DictionaryObject], None]) -> PdfReader:
+    """Pages C, A, B: the root's /Kids are page C and a /Pages node holding A and B."""
+    writer = PdfWriter()
+    for width in (100, 200, 300):
+        writer.add_blank_page(width, 10)
+    root = cast(DictionaryObject, writer.root_object["/Pages"].get_object())
+    a, b, c = cast(ArrayObject, root["/Kids"])
+    child = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Pages"),
+        NameObject("/Kids"): ArrayObject([a, b]),
+        NameObject("/Count"): NumberObject(2),
+        NameObject("/Parent"): root.indirect_reference,
+    }))
+    a.get_object()[NameObject("/Parent")] = child
+    b.get_object()[NameObject("/Parent")] = child
+    root[NameObject("/Kids")] = ArrayObject([c, child])
+    mutate(root, cast(DictionaryObject, child.get_object()))
+    stream = BytesIO()
+    writer.write(stream)
+    return PdfReader(stream)
+
+
+def test_delete_page__inconsistent_count_falls_back_to_search():
+    def set_bogus_count_on_page_c(root: DictionaryObject, child: DictionaryObject) -> None:
+        root["/Kids"][0].get_object()[NameObject("/Count")] = NumberObject(5)
+
+    reader = _create_nested_reader(set_bogus_count_on_page_c)
+
+    del reader.pages[2]
+
+    assert _get_kid_widths(reader.trailer["/Root"]["/Pages"].get_object()) == [300, 100]
+
+
+@pytest.mark.parametrize("broken", ["missing", "without-kids", "not-listing-the-node"])
+def test_delete_page__broken_grandparent_falls_back_to_search(broken):
+    """
+    Deleting a page from a nested tree works.
+
+    Even when the root page tree node has an invalid /Parent.
+    """
+    def break_root_parent(root: DictionaryObject, child: DictionaryObject) -> None:
+        writer = root.indirect_reference.pdf
+        parent = {
+            "missing": IndirectObject(999, 0, writer),
+            "without-kids": writer._add_object(DictionaryObject()),
+            "not-listing-the-node": writer._add_object(
+                DictionaryObject({NameObject("/Kids"): ArrayObject([root["/Kids"][0]])})
+            ),
+        }[broken]
+        root[NameObject("/Parent")] = parent
+
+    reader = _create_nested_reader(break_root_parent)
+
+    del reader.pages[1]
+
+    assert _get_kid_widths(reader.trailer["/Root"]["/Pages"].get_object()) == [300, 200]
+
+
+def test_delete_page__parent_cycle_falls_back_to_search():
+    """
+    Deleting a page removes only that page.
+
+    Even when /Parent entries form a cycle.
+    """
+    def set_root_parent_to_child(root: DictionaryObject, child: DictionaryObject) -> None:
+        root[NameObject("/Parent")] = child.indirect_reference
+
+    reader = _create_nested_reader(set_root_parent_to_child)
+
+    del reader.pages[1]
+
+    assert _get_kid_widths(reader.trailer["/Root"]["/Pages"].get_object()) == [300, 200]
+
+
+@pytest.mark.parametrize(
+    ("root_kids", "child_kids", "index", "expected"),
+    [
+        pytest.param("ABA", "", 2, [100, 200], id="flat"),
+        pytest.param("C", "ABA", 3, [300, 100, 200], id="nested"),
+        pytest.param("CD", "AABA", 3, [300, 400, 100, 200, 100], id="nested-index-matches-other-reference"),
+    ],
+)
+def test_delete_page__page_referenced_twice(root_kids, child_kids, index, expected):
+    """Deleting one of two references to the same page removes that reference."""
+    writer = PdfWriter()
+    for width in (100, 200, 300, 400):
+        writer.add_blank_page(width, 10)
+    root = cast(DictionaryObject, writer.root_object["/Pages"].get_object())
+    refs = dict(zip("ABCD", cast(ArrayObject, root["/Kids"]), strict=True))
+    kids = ArrayObject([refs[name] for name in root_kids])
+    if child_kids:
+        child = writer._add_object(DictionaryObject({
+            NameObject("/Type"): NameObject("/Pages"),
+            NameObject("/Kids"): ArrayObject([refs[name] for name in child_kids]),
+            NameObject("/Count"): NumberObject(len(child_kids)),
+            NameObject("/Parent"): root.indirect_reference,
+        }))
+        for name in set(child_kids):
+            refs[name].get_object()[NameObject("/Parent")] = child
+        kids.append(child)
+    root[NameObject("/Kids")] = kids
+    root[NameObject("/Count")] = NumberObject(len(root_kids) + len(child_kids))
+    stream = BytesIO()
+    writer.write(stream)
+    reader = PdfReader(stream)
+
+    del reader.pages[index]
+
+    assert [int(page.mediabox.width) for page in reader.pages] == expected
+    assert _get_kid_widths(reader.trailer["/Root"]["/Pages"].get_object()) == expected
+
+
+@pytest.mark.parametrize(
+    "sibling",
+    [
+        pytest.param("indirect-count", id="count-is-indirect-reference"),
+        pytest.param("name-count", id="count-is-a-name"),
+        pytest.param("fractional-count", id="count-is-fractional"),
+        pytest.param("missing", id="sibling-is-missing"),
+    ],
+)
+def test_delete_page__unusual_sibling_before_parent(sibling):
+    """Deleting a page works when a node before its parent has an unusual or missing /Count."""
+    writer = PdfWriter()
+    for width in (100, 200, 300):
+        writer.add_blank_page(width, 10)
+    root = cast(DictionaryObject, writer.root_object["/Pages"].get_object())
+    a, b, c = cast(ArrayObject, root["/Kids"])
+    child = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Pages"),
+        NameObject("/Kids"): ArrayObject([a, b]),
+        NameObject("/Count"): NumberObject(2),
+        NameObject("/Parent"): root.indirect_reference,
+    }))
+    a.get_object()[NameObject("/Parent")] = child
+    b.get_object()[NameObject("/Parent")] = child
+    if sibling == "missing":
+        kids = ArrayObject([IndirectObject(999, 0, writer), c, child])
+    else:
+        count = {
+            "indirect-count": writer._add_object(NumberObject(1)),
+            "name-count": NameObject("/One"),
+            "fractional-count": FloatObject(1.5),
+        }[sibling]
+        node = writer._add_object(DictionaryObject({
+            NameObject("/Type"): NameObject("/Pages"),
+            NameObject("/Kids"): ArrayObject([c]),
+            NameObject("/Count"): count,
+            NameObject("/Parent"): root.indirect_reference,
+        }))
+        c.get_object()[NameObject("/Parent")] = node
+        kids = ArrayObject([node, child])
+    root[NameObject("/Kids")] = kids
+    stream = BytesIO()
+    writer.write(stream)
+    reader = PdfReader(stream)
+
+    del reader.pages[2]
+
+    assert [int(page.mediabox.width) for page in reader.pages] == [300, 100]
+
+
+def test_add_transformation__content_is_not_parsed():
+    """The transformation is put in front of the content, which is neither parsed nor written again."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(100, 100)
+    content = DecodedStreamObject()
+    content.set_data(b"BT  /F1 12 Tf   (a)Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(content)
+
+    with mock.patch.object(ContentStream, "_parse_content_stream", side_effect=AssertionError("parsed")):
+        page.add_transformation((2, 0, 0, 2, 5, 6))
+
+    assert page.get_contents().get_data() == b"q\n2 0.0 0.0 2 5 6 cm\nBT  /F1 12 Tf   (a)Tj ET\nQ\n"
+
+
+def test_add_transformation__parsed_content():
+    """A content stream whose operations were parsed gets the transformation as an operation."""
+    stream = ContentStream(None, None)
+    stream.set_data(b"0 0 10 10 re f")
+    assert stream.operations
+
+    result = PageObject._add_transformation_matrix(stream, None, (1, 0, 0, 1, 3, 4))
+
+    assert result is stream
+    operands, operator = result.operations[0]
+    assert operator == b"cm"
+    assert [float(operand) for operand in operands] == [1, 0, 0, 1, 3, 4]
+    assert result.operations[1][1] == b"re"

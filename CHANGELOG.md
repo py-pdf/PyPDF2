@@ -1,5 +1,70 @@
 # CHANGELOG
 
+## Version 7.3.1, 2026-12-08
+
+### Security (SEC)
+- Limit CMap work for /ToUnicode early (#4613)
+- Add missing named destinations limits (#4612)
+- Limit outline work in writer (#4610)
+
+[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.3.0...7.3.1)
+
+## Version 7.3.0, 2026-12-06
+
+### Deprecations (DEP)
+- Deprecate ViewerPreferences.PRINT_SCALING (#4543)
+
+### New Features (ENH)
+- Un-premultiply soft-mask /Matte colors when extracting images (#4506)
+- Mask password field values in generated appearance streams (#4553)
+
+### Performance Improvements (PI)
+- Read hex strings in chunks instead of byte by byte (#4567)
+- Walk shared arrays of name trees only once (#4575)
+- Add a transformation to a page without parsing its content (#4571)
+- Return embedded JPEG images unchanged instead of re-encoding them (#4448)
+- Avoid copying the stream in get_stream_size() and get_stream_data() (#4378)
+
+### Bug Fixes (BUG)
+- Store the reference of a page object given to Destination (#4555)
+- Track the font through q/Q when removing text by font name (#4516)
+- Keep /Indexed images with a CMYK base as PNG (#4550)
+
+[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.2.0...7.3.0)
+
+## Version 7.2.0, 2026-11-26
+
+### Security (SEC)
+- Limit memory for embedded files dictionary API (#4533)
+- Limit size of indexed color space lookup tables (#4532)
+- Avoid cmap data splitting before size validation (#4531)
+
+### Deprecations (DEP)
+- Deprecate encryption_key of ContentStream.write_to_stream (#4508)
+- Deprecate parse_filename_page_ranges (#4472)
+
+### Performance Improvements (PI)
+- Check inline image names against a set when listing page images (#4467)
+- Count duplicate form field names and radio states without rescanning (#4478)
+- Avoid copying the visited set for each nested outline item (#4455)
+- Fix cache evaluation for XMP data retrieval (#4380)
+- Stop copying the page text for every text fragment (#4463)
+- Look up PageObject.page_number in constant time (#4439)
+- Use a set for the AcroForm field check in merge() (#4447)
+
+### Bug Fixes (BUG)
+- Preserve merged content streams during encryption (#4477)
+- Escape the font name in generated text field appearances (#4489)
+- Keep the generation number of objects in incremental updates (#4484)
+- Keep the writer's state when used as a context manager (#4488)
+- Remove every part of a combined ObjectDeletionFlag (#4446)
+- Remove objects which only unreferenced objects use (#4426)
+
+### Robustness (ROB)
+- Fall back for unsupported RC4 key lengths (#4461)
+
+[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.1.1...7.2.0)
+
 ## Version 7.1.1, 2026-11-18
 
 ### Security (SEC)

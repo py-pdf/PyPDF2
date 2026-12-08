@@ -422,23 +422,26 @@ class TextStreamAppearance(BaseStreamAppearance):
         escaped_font_name = NameObject(font_name).renumber().decode()
         default_appearance = f"{escaped_font_name} {font_size} Tf {font_color.as_operator()}"
 
-        ap_stream = bytearray()
-        ap_stream += (
+        # Clip to the area inside the border. The path that W makes the clipping path must be
+        # ended by a path-painting operator; n ends it without painting it.
+        clip = (
             f"q\n/Tx BMC \nq\n"
-            f"{2 * max(margin, 1)} {margin} "
-            f"{round(field_width - 2 * max(margin, 1), 3)} {round(field_height - margin, 3)} re\n"
-            f"W\nBT\n{default_appearance}\n"
+            f"{margin} {margin} "
+            f"{round(rectangle.width - 2 * margin, 3)} {round(rectangle.height - 2 * margin, 3)} re\n"
+            f"W\nn\n"
         ).encode()
+        # Path operators are not allowed inside a text object, so the highlights of the selected
+        # options are drawn before it.
+        highlights = bytearray()
+        ap_stream = bytearray(f"BT\n{default_appearance}\n".encode())
         current_x_pos: float = 0  # Initial virtual position within the text object.
 
         selection_glyphs = _unicode_to_glyph_id("".join(selection), reverse_cmap) if selection else ""
         for line_number, (line_width, original_text, line) in enumerate(lines):
             if selection_glyphs and line in selection_glyphs:
-                # Might be improved, but cannot find how to get fill working => replaced with lined box
-                ap_stream += (
+                highlights += (
                     f"1 {round(y_offset - (line_number * font_size * leading_factor) - 1, 3)} "
                     f"{rectangle.width - 2} {font_size + 2} re\n"
-                    f"0.5 0.5 0.5 rg s\n{default_appearance}\n"
                 ).encode()
 
             # Calculate the desired absolute starting X for the current line
@@ -500,8 +503,10 @@ class TextStreamAppearance(BaseStreamAppearance):
             if is_rtl:
                 ap_stream += b"EMC\n"
         ap_stream += b"ET\nQ\nEMC\nQ\n"
+        if highlights:
+            highlights += b"0.5 0.5 0.5 rg\nf\n"
 
-        return bytes(ap_stream)
+        return clip + bytes(highlights) + bytes(ap_stream)
 
     def __init__(
         self,
@@ -792,8 +797,9 @@ class TextStreamAppearance(BaseStreamAppearance):
 
         # Retrieve field text and selected values
         field_flags = field.get(FieldDictionaryAttributes.Ff, 0)
+        field_type = field.get(FieldDictionaryAttributes.FT, "/Tx")
         if (
-                field.get(FieldDictionaryAttributes.FT, "/Tx") == "/Ch" and
+                field_type == "/Ch" and
                 field_flags & FieldDictionaryAttributes.FfBits.Combo == 0
         ):
             text = "\n".join(annotation.get_inherited(FieldDictionaryAttributes.Opt, []))
@@ -803,6 +809,11 @@ class TextStreamAppearance(BaseStreamAppearance):
         else:  # /Tx
             text = field.get("/V", "")
             selection = []
+        if (
+            field_type == "/Tx"
+            and field_flags & FieldDictionaryAttributes.FfBits.Password
+        ):
+            text = "*" * len(str(text))
 
         # Derive font name, size and color from the default appearance. Also set
         # user-provided font name and font size in the default appearance, if given.

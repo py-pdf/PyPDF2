@@ -95,6 +95,8 @@ class Configuration:
     """The maximum allowed actual decompressed stream length in bytes for XMP data."""
     xmp_maximum_element_count: int = 100_000
     """The maximum allowed number of elements for XMP data."""
+    xmp_maximum_nesting_depth: int = 100
+    """The maximum allowed nesting depth for XMP XML elements."""
 
     outline_maximum_entries: int = 100_000
     """The maximum allowed number of outline entries."""
@@ -126,6 +128,11 @@ class Configuration:
     The maximum allowed number of annotations processed per page when merging
     or appending pages.
     """
+
+    embedded_files_maximum_count: int = 1000
+    """The maximum allowed number of embedded files."""
+    embedded_files_maximum_output_length: int = 250_000_000
+    """The maximum allowed number of aggregated content bytes for the dictionary-based attachment API."""
 
     xform_maximum_invocations_per_extraction: int = 5_000
     """The maximum allowed number of ``/XObject`` forms per page during text extraction."""

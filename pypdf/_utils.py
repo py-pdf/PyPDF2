@@ -153,7 +153,7 @@ def _get_max_pdf_version_header(header1: str, header2: str) -> str:
 
 
 WHITESPACES = (b"\x00", b"\t", b"\n", b"\f", b"\r", b" ")
-WHITESPACES_AS_BYTES = b"".join(WHITESPACES)
+WHITESPACES_AS_BYTES: bytes = b"".join(WHITESPACES)
 WHITESPACES_AS_REGEXP = b"[" + WHITESPACES_AS_BYTES + b"]"
 
 
@@ -315,6 +315,14 @@ def skip_over_comments(stream: StreamType, *, limit: int | None = None) -> None:
         comment_count += 1
 
 
+# read_until_regex() reads chunks of 16, 32, 64, ... bytes, up to 8192 bytes
+# each. The maximum token lengths of _CONTENT_STREAM_SIMPLE_TOKEN in
+# generic/_data_structures.py are derived from these chunk sizes; update them
+# when changing these values.
+_READ_UNTIL_REGEX_FIRST_CHUNK_SIZE = 16
+_READ_UNTIL_REGEX_MAXIMUM_CHUNK_SIZE = 8192
+
+
 def read_until_regex(*, stream: StreamType, regex: Pattern[bytes], length: int = sys.maxsize) -> bytes:
     """
     Read until the regular expression pattern matched (ignore the match).
@@ -332,7 +340,7 @@ def read_until_regex(*, stream: StreamType, regex: Pattern[bytes], length: int =
     parts: list[bytes] = []
     total_length = 0
     tail = b""
-    chunk_size = 16
+    chunk_size = _READ_UNTIL_REGEX_FIRST_CHUNK_SIZE
     while True:
         token = stream.read(chunk_size)
         if not token:
@@ -358,7 +366,7 @@ def read_until_regex(*, stream: StreamType, regex: Pattern[bytes], length: int =
         # Fixed overlap: 16 bytes is sufficient for the short
         # delimiter patterns used in PDF parsing.
         tail = token[-16:]
-        if chunk_size < 8192:
+        if chunk_size < _READ_UNTIL_REGEX_MAXIMUM_CHUNK_SIZE:
             chunk_size <<= 1
 
 
@@ -449,7 +457,7 @@ def matrix_multiply(
     a: TransformationMatrixType, b: TransformationMatrixType
 ) -> TransformationMatrixType:
     return tuple(  # type: ignore[return-value]
-        tuple(sum(float(i) * float(j) for i, j in zip(row, col)) for col in zip(*b))
+        tuple(sum(float(i) * float(j) for i, j in zip(row, col, strict=True)) for col in zip(*b, strict=True))
         for row in a
     )
 
@@ -525,7 +533,7 @@ def deprecate_positional_arguments(removed_in: str) -> Callable[[Callable[_P, _R
                         f"{func.__qualname__}() takes {positional_count + len(keyword_only_names)} "
                         f"positional arguments but {len(args)} were given"
                     )
-                for name, value in zip(keyword_only_names, extra_args):
+                for name, value in zip(keyword_only_names, extra_args, strict=False):
                     if name in kwargs:
                         raise TypeError(f"{func.__qualname__}() got multiple values for argument '{name}'")
                     kwargs[name] = value
@@ -635,10 +643,6 @@ def _human_readable_bytes(bytes: int) -> str:
 
 
 def get_stream_size(stream: StreamType) -> int:
-    if hasattr(stream, "getbuffer"):
-        with stream.getbuffer() as view:
-            return cast(int, view.nbytes)
-
     position = stream.tell()
     stream.seek(0, os.SEEK_END)
     size = stream.tell()
@@ -647,10 +651,6 @@ def get_stream_size(stream: StreamType) -> int:
 
 
 def get_stream_data(stream: StreamType) -> bytes:
-    if hasattr(stream, "getbuffer"):
-        with stream.getbuffer() as view:
-            return bytes(view)
-
     position = stream.tell()
     stream.seek(0, os.SEEK_SET)
     data = stream.read(-1)
@@ -766,9 +766,9 @@ class Version:
 
     def __lt__(self, other: Any) -> bool:
         if not isinstance(other, Version):
-            raise ValueError(f"Version cannot be compared against {type(other)}")
+            raise TypeError(f"Version cannot be compared against {type(other)}")
 
-        for self_component, other_component in zip(self.components, other.components):
+        for self_component, other_component in zip(self.components, other.components, strict=False):
             self_value, self_suffix = self_component
             other_value, other_suffix = other_component
 

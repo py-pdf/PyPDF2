@@ -177,16 +177,17 @@ class PdfObject:
             if id(ind.pdf) not in pdf_dest._id_translated:
                 pdf_dest._id_translated[id(ind.pdf)] = {}
                 pdf_dest._id_translated[id(ind.pdf)]["PreventGC"] = ind.pdf
+            translation_key = (ind.idnum, ind.generation)
             if (
                 not force_duplicate
-                and ind.idnum in pdf_dest._id_translated[id(ind.pdf)]
+                and translation_key in pdf_dest._id_translated[id(ind.pdf)]
             ):
                 obj = pdf_dest.get_object(
-                    pdf_dest._id_translated[id(ind.pdf)][ind.idnum]
+                    pdf_dest._id_translated[id(ind.pdf)][translation_key]
                 )
                 assert isinstance(obj, PdfObject), "mypy"
                 return obj
-            pdf_dest._id_translated[id(ind.pdf)][ind.idnum] = i
+            pdf_dest._id_translated[id(ind.pdf)][translation_key] = i
         try:
             pdf_dest._objects[i - 1] = clone
         except IndexError:
@@ -347,8 +348,11 @@ class IndirectObject(PdfObject):
             pdf_dest._id_translated[id(self.pdf)] = {}
             pdf_dest._id_translated[id(self.pdf)]["PreventGC"] = self.pdf
 
-        if self.idnum in pdf_dest._id_translated[id(self.pdf)]:
-            dup = pdf_dest.get_object(pdf_dest._id_translated[id(self.pdf)][self.idnum])
+        translation_key = (self.idnum, self.generation)
+        if translation_key in pdf_dest._id_translated[id(self.pdf)]:
+            dup = pdf_dest.get_object(
+                pdf_dest._id_translated[id(self.pdf)][translation_key]
+            )
             if force_duplicate:
                 assert dup is not None
                 assert dup.indirect_reference is not None

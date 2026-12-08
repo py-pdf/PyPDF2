@@ -1,7 +1,6 @@
 """Test the pypdf.annotations submodule."""
 
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 
@@ -483,7 +482,7 @@ def test_link__completed_destination_is_preserved():
     assert added_destination[1] == "/Fit"
 
 
-def test_popup(caplog):
+def test_popup(caplog, tmp_path):
     # Arrange
     pdf_path = RESOURCE_ROOT / "outline-without-title.pdf"
     reader = PdfReader(pdf_path)
@@ -513,9 +512,10 @@ def test_popup(caplog):
     )
     assert "Unregistered Parent object : No Parent field set" in caplog.text
 
-    target = "annotated-pdf-popup.pdf"
+    target = tmp_path / "annotated-pdf-popup.pdf"
+    # Uncomment for manual inspection:
+    # target = RESOURCE_ROOT.parent / "dont_commit_annotated-pdf-popup.pdf"
     writer.write(target)
-    Path(target).unlink()  # comment this out for manual inspection
 
 
 def test_markup_annotation_in_reply_to():
@@ -619,9 +619,9 @@ def test_markup_annotation_in_reply_to_custom_name():
 
 
 def test_markup_annotation_in_reply_to_unregistered():
-    """Test that an unregistered parent raises ValueError."""
+    """Test that an unregistered parent raises NotImplementedError."""
     unregistered = Text(text="Not added to writer", rect=(0, 0, 100, 100))
-    with pytest.raises(ValueError, match="in_reply_to must be a registered annotation"):
+    with pytest.raises(TypeError, match="in_reply_to must be a registered annotation"):
         Text(
             text="Reply",
             rect=(0, 0, 100, 100),

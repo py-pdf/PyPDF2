@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 
 from pypdf import PdfWriter, Transformation
+from pypdf.constants import FieldDictionaryAttributes
 from pypdf.generic import (
     ArrayObject,
     ContentStream,
@@ -35,6 +36,16 @@ from .. import RESOURCE_ROOT, get_subprocess_environment
 
 
 def test_comb() -> None:
+    """
+    A comb field centers each character in its own cell, up to /MaxLen.
+
+    A comb field is divided into /MaxLen equally spaced cells, one per
+    character (ISO 32000-2:2020, 12.7.5.3, Table 231, flag Comb). The first
+    field is 197.285 points wide with 10 cells, so the characters are about
+    19.73 points apart. The second field has a single cell, so of "AA" only
+    the first A is drawn. Neither field has a border, so the text is clipped
+    to the whole field.
+    """
     layout=BaseStreamConfig(rectangle=RectangleObject((0.0, 0.0, 197.285, 18.455)))
     font_size = 10.0
     text = "01234567"
@@ -44,7 +55,7 @@ def test_comb() -> None:
         layout=layout, text=text, font_size=font_size, is_comb=is_comb, max_length=max_length
     )
     assert (
-        b"q\n/Tx BMC \nq\n2 0 191.285 18.455 re\nW\nBT\n/Helv 10.0 Tf 0 g\n"
+        b"q\n/Tx BMC \nq\n0 0 197.285 18.455 re\nW\nn\nBT\n/Helv 10.0 Tf 0 g\n"
         b"7.084 5.637 Td\n(0) Tj\n"
         b"19.729 0.0 Td\n(1) Tj\n19.729 0.0 Td\n(2) Tj\n"
         b"19.728 0.0 Td\n(3) Tj\n"
@@ -61,7 +72,7 @@ def test_comb() -> None:
         layout=layout, text=text, font_size=font_size, is_comb=is_comb, max_length=max_length
     )
     assert (
-        b"q\n/Tx BMC \nq\n2 0 14.852 20.84 re\nW\nBT\n/Helv 10.0 Tf 0 g\n7.091 6.83 Td\n(A) Tj\nET\nQ\nEMC\nQ\n"
+        b"q\n/Tx BMC \nq\n0 0 20.852 20.84 re\nW\nn\nBT\n/Helv 10.0 Tf 0 g\n7.091 6.83 Td\n(A) Tj\nET\nQ\nEMC\nQ\n"
     ) in appearance_stream.get_data()
 
 
@@ -593,6 +604,46 @@ def test_text_annotation_default_appearance_with_other_operators(
     assert expected_warning in caplog.text
 
 
+@pytest.mark.parametrize("flatten", [False, True])
+def test_password_field_appearance_masks_value(flatten: bool) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    widget = writer.add_annotation(
+        0,
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Tx"),
+                NameObject("/T"): TextStringObject("password"),
+                NameObject("/Rect"): RectangleObject((72, 700, 272, 716)),
+                NameObject("/DA"): TextStringObject("/Helv 12 Tf 0 g"),
+                NameObject("/Ff"): NumberObject(
+                    FieldDictionaryAttributes.FfBits.Password
+                ),
+            }
+        ),
+    )
+    writer.root_object[NameObject("/AcroForm")] = DictionaryObject(
+        {NameObject("/Fields"): ArrayObject([widget.indirect_reference])}
+    )
+
+    writer.update_page_form_field_values(
+        writer.pages[0],
+        {"password": "TOPSECRET"},
+        auto_regenerate=False,
+        flatten=flatten,
+    )
+
+    appearance = cast(
+        DecodedStreamObject, cast(DictionaryObject, widget["/AP"])["/N"].get_object()
+    ).get_data()
+    assert b"TOPSECRET" not in appearance
+    assert b"(*********) Tj" in appearance
+    assert cast(TextStringObject, widget["/V"]) == "TOPSECRET"
+    assert cast(int, widget["/Ff"]) == FieldDictionaryAttributes.FfBits.Password
+
+
 @pytest.mark.parametrize("force_duplicate", [False, True])
 def test_text_stream_appearance__clone(force_duplicate: bool) -> None:
     """The clone of an appearance stream has the entries and the content of its source."""
@@ -651,3 +702,36 @@ def test_text_annotation_font_name_is_escaped(font_name: str, escaped_font_name:
     content.set_data(appearance.get_data())
     tf_operands = [operands for operands, operator in content.operations if operator == b"Tf"]
     assert tf_operands == [[NameObject(font_name), 12]]
+
+
+def test_text_stream_appearance_clips_text_inside_border() -> None:
+    """
+    Generated text is clipped to the area inside the border.
+
+    W makes the current path the clipping path at the path-painting operator
+    that ends the path, which is n for a path that only clips
+    (ISO 32000-2:2020, 8.5.4).
+    """
+    layout = BaseStreamConfig(
+        rectangle=RectangleObject((0, 0, 200, 30)), border_width=3, border_color=DeviceRGB(1, 0, 0)
+    )
+    appearance = TextStreamAppearance(layout, "W" * 14, font_name="/Helv", font_size=20)
+    assert b"q\n3 3 194.0 24.0 re\nW\nn\nBT\n" in appearance.get_data()
+
+
+def test_text_stream_appearance_highlights_selected_options() -> None:
+    """
+    Selected list box options are highlighted by gray rectangles behind them.
+
+    A text object contains no path construction or path-painting operators
+    (ISO 32000-2:2020, 8.2, Figure 9), so the highlights are filled before it.
+    """
+    layout = BaseStreamConfig(rectangle=RectangleObject((0, 0, 200, 50)))
+    appearance = TextStreamAppearance(layout, "a\nb\nc", selection=["a", "c"], font_name="/Helv", font_size=12)
+    data = appearance.get_data()
+    assert data.startswith(
+        b"q\n/Tx BMC \nq\n0 0 200.0 50.0 re\nW\nn\n"
+        b"1 19.692 198.0 14 re\n1 -8.052 198.0 14 re\n0.5 0.5 0.5 rg\nf\n"
+        b"BT\n"
+    )
+    assert b" re\n" not in data.split(b"BT\n", 1)[1]

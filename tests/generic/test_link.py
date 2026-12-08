@@ -1,13 +1,18 @@
 """Test the pypdf.generic._link module."""
+from collections.abc import Callable
 from io import BytesIO
+from unittest import mock
 
 import pytest
 
 from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
+    Destination,
     DictionaryObject,
     DirectReferenceLink,
+    Fit,
+    IndirectObject,
     NamedReferenceLink,
     NameObject,
     NullObject,
@@ -15,7 +20,7 @@ from pypdf.generic import (
     TextStringObject,
     extract_links,
 )
-from tests import get_data_from_url
+from tests import RESOURCE_ROOT, get_data_from_url
 
 
 @pytest.mark.enable_socket
@@ -145,6 +150,40 @@ def test_direct_reference_link_empty_reference() -> None:
     assert DirectReferenceLink(ArrayObject([])).find_referenced_page() is None
     # A populated array still resolves to its first element.
     assert DirectReferenceLink(ArrayObject([NumberObject(7)])).find_referenced_page() == 7
+
+
+@pytest.mark.parametrize(
+    ("get_page", "expected_page_index"),
+    [
+        pytest.param(lambda reader: reader.pages[1].indirect_reference, 1, id="page-reference"),
+        pytest.param(lambda reader: reader.pages[1], 1, id="page-object"),
+        pytest.param(lambda _: DictionaryObject({NameObject("/Type"): NameObject("/Page")}), None,
+                     id="direct-page-dictionary"),
+        pytest.param(lambda _: NumberObject(1), None, id="page-number"),
+        pytest.param(lambda _: NullObject(), None, id="null"),
+    ],
+)
+def test_named_reference_link_find_referenced_page(
+    get_page: Callable[[PdfReader], NumberObject | IndirectObject | NullObject | DictionaryObject],
+    expected_page_index: int | None,
+) -> None:
+    """
+    A named link finds the page of its destination only when that page is an object of the source.
+
+    A destination built with the page object keeps its reference. A page number, null or a
+    direct dictionary cannot be one of the pages merged into a writer.
+    ISO 32000-2:2020, 12.3.2.2, Table 149.
+    """
+    reader = PdfReader(RESOURCE_ROOT / "pdflatex-outline.pdf")
+    destination = Destination("target", get_page(reader), Fit.fit())
+    source_pdf = mock.Mock(named_destinations={"target": destination})
+
+    page = NamedReferenceLink(TextStringObject("target"), source_pdf=source_pdf).find_referenced_page()
+
+    if expected_page_index is None:
+        assert page is None
+    else:
+        assert page == reader.pages[expected_page_index].indirect_reference
 
 
 def test_named_reference_link_patch_reference() -> None:

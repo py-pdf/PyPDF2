@@ -24,7 +24,6 @@ from pypdf._text_extraction._layout_mode._fixed_width_page import (
     text_show_operations,
 )
 from pypdf._text_extraction._layout_mode._text_state_manager import TextStateManager
-from pypdf._text_extraction._layout_mode._text_state_params import TextStateParams
 from pypdf.errors import PdfReadError
 from pypdf.generic import (
     ArrayObject,
@@ -441,7 +440,7 @@ def test_layout_mode_space_vertically_font_height_weight():
         text = page.extract_text(extraction_mode="layout", layout_mode_space_vertically=True).encode("utf-8")
 
         # Compare the text of the PDF to a known source
-        for expected_line, actual_line in zip(text.splitlines(), pdftext.splitlines()):
+        for expected_line, actual_line in zip(text.splitlines(), pdftext.splitlines(), strict=True):
             assert expected_line == actual_line
 
         pdftext = pdftext.replace(b"\r\n", b"\n")  # fix for windows
@@ -455,7 +454,7 @@ def test_layout_mode_space_vertically_font_height_weight():
                                  layout_mode_font_height_weight=0.85).encode("utf-8")
 
         # Compare the text of the PDF to a known source
-        for expected_line, actual_line in zip(text.splitlines(), pdftext.splitlines()):
+        for expected_line, actual_line in zip(text.splitlines(), pdftext.splitlines(), strict=True):
             assert expected_line == actual_line
 
         pdftext = pdftext.replace(b"\r\n", b"\n")  # fix for windows
@@ -866,6 +865,23 @@ def test_process_operation__cm_multiplication_issue():
     assert page.extract_text().startswith("The Crazy Ones\nOctober 14, 1998\n")
 
 
+def test_mult__concatenates_matrices_in_pdf_order() -> None:
+    """
+    mult() concatenates two transformation matrices as the product m × n.
+
+    ISO 32000-2:2020, 8.3.4: [a b c d e f] stands for the 3-by-3 matrix
+    [[a b 0] [c d 0] [e f 1]]. All twelve entries differ, so a product
+    that reads a wrong entry gives another result.
+    """
+    m = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    n = [7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+
+    # [1 2 0]   [ 7  8 0]   [1*7 + 2*9       1*8 + 2*10       0]   [ 25  28 0]
+    # [3 4 0] * [ 9 10 0] = [3*7 + 4*9       3*8 + 4*10       0] = [ 57  64 0]
+    # [5 6 1]   [11 12 1]   [5*7 + 6*9 + 11  5*8 + 6*10 + 12  1]   [100 112 1]
+    assert mult(m, n) == [25.0, 28.0, 57.0, 64.0, 100.0, 112.0]
+
+
 @pytest.mark.enable_socket
 def test_rotated_layout_mode(caplog):
     """Ensures text extraction of rotated pages, as in issue #3270."""
@@ -1072,86 +1088,60 @@ def test_page__extract_text__xform__self_references(caplog):
     assert caplog.messages == ["Detected cyclic form XObject reference, skipping /X1."]
 
 
-@pytest.mark.parametrize(
-    ("raw_bytes", "expected_text"),
-    [
-        # Truncated 1-byte payload triggers UnicodeDecodeError -> fallback to replace
-        (b"\xff", "\ufffd"),
-        # Isolated high surrogate (U+D800) in UTF-16-BE -> decoded directly via surrogatepass
-        (b"\xd8\x00", "\ud800"),
-        # Truncated byte below 0x80 -> fallback to replace
-        (b"\x4e\x2d\x41", "中\ufffd"),
-    ],
-    ids=["truncated_byte_replace", "unpaired_surrogatepass", "truncated_ascii_byte_replace"],
-)
-def test_text_state_params__unicode_decode_error(raw_bytes, expected_text):
-    font_dictionary = DictionaryObject({
+def _create_page_with_utf16_cmap_font(data: bytes) -> PageObject:
+    """Build a page that shows `data` with a Type0 font of the UniGB-UTF16-H CMap."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    cid_font = DictionaryObject({
         NameObject("/Type"): NameObject("/Font"),
-        NameObject("/Subtype"): NameObject("/Type0"),
-        NameObject("/BaseFont"): NameObject("/Helvetica"),
-        NameObject("/Encoding"): NameObject("/Identity-H"),
-        NameObject("/DescendantFonts"): ArrayObject([
-            DictionaryObject({
-                NameObject("/Type"): NameObject("/Font"),
-                NameObject("/Subtype"): NameObject("/CIDFontType2"),
-                NameObject("/BaseFont"): NameObject("/Helvetica"),
-            })
-        ]),
+        NameObject("/Subtype"): NameObject("/CIDFontType0"),
+        NameObject("/BaseFont"): NameObject("/STSong-Light"),
+        NameObject("/DW"): NumberObject(1000),
     })
-    font = Font.from_font_resource(font_dictionary)
-    font.encoding = "utf-16-be"
-
-    parameters = TextStateParams(value=raw_bytes, font=font, font_size=10)
-
-    assert parameters._raw_chars == expected_text
-    assert parameters.text == expected_text
-
-
-@pytest.mark.parametrize(
-    ("raw_bytes", "expected_text"),
-    [
-        # Complete UTF-16-BE code units -> decoded directly
-        (b"\x4e\x2d\x65\x87", "中文"),
-        # Isolated high surrogate (U+D800) -> decoded directly via surrogatepass
-        (b"\xd8\x00", "\ud800"),
-        # Odd byte count triggers UnicodeDecodeError -> fallback to replace
-        (b"\x4e\x2d\xc1", "中\ufffd"),
-        # Truncated byte below 0x80 -> fallback to replace
-        (b"\x4e\x2d\x41", "中\ufffd"),
-    ],
-    ids=[
-        "complete_code_units",
-        "unpaired_surrogatepass",
-        "truncated_byte_replace",
-        "truncated_ascii_byte_replace",
-    ],
-)
-def test_get_text_operands__unicode_decode_error(raw_bytes, expected_text):
-    """UniGB-UTF16-H without /ToUnicode decodes through the predefined CMap only."""
-    font_dictionary = DictionaryObject({
+    font = DictionaryObject({
         NameObject("/Type"): NameObject("/Font"),
         NameObject("/Subtype"): NameObject("/Type0"),
         NameObject("/BaseFont"): NameObject("/STSong-Light"),
         NameObject("/Encoding"): NameObject("/UniGB-UTF16-H"),
-        NameObject("/DescendantFonts"): ArrayObject([
-            DictionaryObject({
-                NameObject("/Type"): NameObject("/Font"),
-                NameObject("/Subtype"): NameObject("/CIDFontType0"),
-                NameObject("/BaseFont"): NameObject("/STSong-Light"),
-                NameObject("/DW"): NumberObject(1000),
-            })
-        ]),
+        NameObject("/DescendantFonts"): ArrayObject([writer._add_object(cid_font)]),
     })
-    font = Font.from_font_resource(font_dictionary)
-    assert font.encoding == "utf-16-be"
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})
+    })
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 1 0 0 1 72 700 Tm <" + data.hex().encode() + b"> Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(content)
 
-    identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-    text, is_str_operands, *_ = get_text_operands(
-        [raw_bytes], identity, identity, font, (0, 90, 180, 270)
-    )
+    buffer = BytesIO()
+    writer.write(buffer)
+    return PdfReader(buffer).pages[0]
 
-    assert text == expected_text
-    assert is_str_operands is False
+
+@pytest.mark.parametrize("extraction_mode", ["plain", "layout"])
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        pytest.param(b"\x4e\x2d\x65\x87", "中文", id="complete-code-units"),
+        pytest.param(b"\xff", "\ufffd", id="single-byte"),
+        pytest.param(b"\xd8\x00", "\ud800", id="unpaired-surrogate"),
+        pytest.param(b"\x4e\x2d\xc1", "中\ufffd", id="odd-byte-count"),
+        pytest.param(b"\x4e\x2d\x41", "中\ufffd", id="odd-byte-count-ending-below-0x80"),
+    ],
+)
+def test_extract_text__utf16_cmap_string_with_incomplete_codes(
+    data: bytes, expected: str, extraction_mode: str
+) -> None:
+    """
+    A string of a UTF-16 CMap font is extracted even if its codes are incomplete.
+
+    UniGB-UTF16-H is a predefined CMap whose codes are UTF-16 code units
+    (ISO 32000-2:2020, 9.7.5.2). A trailing byte that does not complete a
+    code becomes U+FFFD, and an unpaired surrogate is kept, in plain and
+    layout mode alike.
+    """
+    page = _create_page_with_utf16_cmap_font(data)
+
+    assert page.extract_text(extraction_mode=extraction_mode) == expected
 
 
 @pytest.mark.timeout(5)
@@ -1590,6 +1580,36 @@ def test_get_text_operands__counts_character_codes(
     assert (glyph_count, space_count) == expected
 
 
+@pytest.mark.enable_socket
+@pytest.mark.parametrize(
+    ("url", "name", "page_number", "expected"),
+    [
+        # Type3 fonts with /FontMatrix [1 0 0 1 0 0]
+        pytest.param(
+            "https://github.com/py-pdf/pypdf/files/12543290/whitepaper.WBT.token.blockchain.whitepaper.pdf",
+            "iss2165.pdf",
+            5,
+            "is visible and accessible. Users can verify",
+            id="font-matrix-of-text-space-units",
+        ),
+        # A Type3 font with /FontMatrix [0.0120482 0 0 0.0120482 0 0]
+        pytest.param(
+            "https://github.com/py-pdf/pypdf/files/13307713/missing-base-font.pdf",
+            "missing-base-font.pdf",
+            0,
+            "JAHRES-REISESCHUTZ 1PLUS",
+            id="other-font-matrix",
+        ),
+        # TeX's Type3 fonts, with matrices from [0.00581 ...] to [0.01721 ...]
+        pytest.param(None, "ascii charset.pdf", 18, "notazione asintotica, ma", id="tex-type3-fonts"),
+    ],
+)
+def test_type3_font_widths_keep_words_whole(url: str | None, name: str, page_number: int, expected: str) -> None:
+    """The glyph widths of a Type3 font are scaled by its /FontMatrix, so no space is added inside words."""
+    reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
+    assert expected in reader.pages[page_number].extract_text()
+
+
 def test_wrapped_table_cell_line_is_not_split():
     """The second wrapped line of a cell stays with the row label. Regression #4130."""
     # Label baseline sits between the two wrapped cell baselines. Comparing only
@@ -1922,3 +1942,24 @@ def test_word_gap_before_a_symbol_in_another_font_is_a_space() -> None:
     name = "1602.06541.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     assert "an MRF and C be the set" in reader.pages[7].extract_text()
+
+
+@pytest.mark.enable_socket
+@pytest.mark.parametrize("extraction_mode", [pytest.param("plain", id="plain"), pytest.param("layout", id="layout")])
+def test_extract_text__code_without_to_unicode_entry_uses_the_encoding(extraction_mode: str) -> None:
+    """
+    Codes missing from a simple font's /ToUnicode map use the encoding.
+
+    The math font NewTXMI of the first two pages has a /ToUnicode map without
+    the codes of its comma, period, "<" and ">", which only its built-in
+    encoding names. ISO 32000-2:2020, 9.6.5.2 and 9.10.2.
+    """
+    url = "https://arxiv.org/pdf/2201.00069.pdf"
+    reader = PdfReader(BytesIO(get_data_from_url(url=url, name="2201.00069.pdf")))
+
+    authors = reader.pages[0].extract_text(extraction_mode=extraction_mode)
+    abstract = reader.pages[1].extract_text(extraction_mode=extraction_mode)
+
+    assert "Chibueze,1,2★" in authors
+    assert "Heywood,7,8,9" in authors
+    assert "Φ(𝐸 > 120 GeV) < 1.7" in abstract

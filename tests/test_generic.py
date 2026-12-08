@@ -168,6 +168,55 @@ def test_read_hex_string_from_stream_non_hex():
     assert "Invalid hexadecimal character" in exc.value.args[0]
 
 
+@pytest.mark.parametrize(
+    ("data", "expected", "position"),
+    [
+        pytest.param(b"<>", "", 2, id="empty"),
+        pytest.param(b"<> /Next 1 0 R", "", 2, id="empty-before-more-data"),
+        pytest.param(b"<414>", "A@", 5, id="odd-number-of-digits"),
+        pytest.param(b"<4 1\x00\t\n\x0c\r 42>/Next", "AB", 13, id="all-whitespaces"),
+        pytest.param(b"< 41>", "A", 5, id="leading-whitespace"),
+        pytest.param(b"<" + b"4" * 254 + b">", "D" * 127, 256, id="end-before-chunk-edge"),
+        pytest.param(b"<" + b"4" * 255 + b">", "D" * 127 + "@", 257, id="end-at-chunk-edge"),
+        pytest.param(b"<" + b"4" * 256 + b">", "D" * 128, 258, id="end-after-chunk-edge"),
+        pytest.param(b"<" + b"41" * 300 + b">]", "A" * 300, 602, id="two-chunks"),
+    ],
+)
+def test_read_hex_string_from_stream__position(data, expected, position):
+    stream = BytesIO(data)
+    assert read_hex_string_from_stream(stream) == expected
+    assert stream.tell() == position
+
+
+@pytest.mark.parametrize(
+    ("data", "message", "position"),
+    [
+        pytest.param(
+            b"<41 4G>", "Invalid hexadecimal character b'G' in hex string", 6, id="invalid-character"
+        ),
+        pytest.param(
+            b"<41\x0b42>",
+            "Invalid hexadecimal character b'\\x0b' in hex string",
+            4,
+            id="vertical-tab",
+        ),
+        pytest.param(
+            b"<" + b"41" * 300 + b"Z>",
+            "Invalid hexadecimal character b'Z' in hex string",
+            602,
+            id="invalid-character-in-second-chunk",
+        ),
+        pytest.param(b"<4141", STREAM_TRUNCATED_PREMATURELY, 5, id="truncated"),
+        pytest.param(b"<" + b"41" * 300, STREAM_TRUNCATED_PREMATURELY, 601, id="truncated-in-second-chunk"),
+    ],
+)
+def test_read_hex_string_from_stream__error_position(data, message, position):
+    stream = BytesIO(data)
+    with pytest.raises(PdfStreamError, match=f"^{re.escape(message)}$"):
+        read_hex_string_from_stream(stream)
+    assert stream.tell() == position
+
+
 def test_read_string_from_stream_exception():
     stream = BytesIO(b"x")
     with pytest.raises(PdfStreamError) as exc:
@@ -540,7 +589,7 @@ def test_read_array_of_numbers_and_references__function_calls():
 def test_read_array_of_nulls(data, expected):
     array = ArrayObject.read_from_stream(BytesIO(data), ReaderDummy())
     assert array == expected
-    assert all(type(value) is type(other) for value, other in zip(array, expected))
+    assert all(type(value) is type(other) for value, other in zip(array, expected, strict=True))
 
 
 @pytest.mark.parametrize("data", [b"[nul]", b"[nu", b"[n"])
@@ -592,7 +641,7 @@ def test_bytestringobject():
 
 def test_dictionaryobject_key_is_no_pdfobject():
     do = DictionaryObject({NameObject("/S"): NameObject("/GoTo")})
-    with pytest.raises(ValueError, match=r"^Key must be a PdfObject$") as exc:
+    with pytest.raises(TypeError, match=r"^Key must be a PdfObject$") as exc:
         do["foo"] = NameObject("/GoTo")
     assert exc.value.args[0] == "Key must be a PdfObject"
 
@@ -604,21 +653,21 @@ def test_dictionaryobject_xmp_meta():
 
 def test_dictionaryobject_value_is_no_pdfobject():
     do = DictionaryObject({NameObject("/S"): NameObject("/GoTo")})
-    with pytest.raises(ValueError, match=r"^Value must be a PdfObject$") as exc:
+    with pytest.raises(TypeError, match=r"^Value must be a PdfObject$") as exc:
         do[NameObject("/S")] = "/GoTo"
     assert exc.value.args[0] == "Value must be a PdfObject"
 
 
 def test_dictionaryobject_setdefault_key_is_no_pdfobject():
     do = DictionaryObject({NameObject("/S"): NameObject("/GoTo")})
-    with pytest.raises(ValueError, match=r"^Key must be a PdfObject$") as exc:
+    with pytest.raises(TypeError, match=r"^Key must be a PdfObject$") as exc:
         do.setdefault("foo", NameObject("/GoTo"))
     assert exc.value.args[0] == "Key must be a PdfObject"
 
 
 def test_dictionaryobject_setdefault_value_is_no_pdfobject():
     do = DictionaryObject({NameObject("/S"): NameObject("/GoTo")})
-    with pytest.raises(ValueError, match=r"^Value must be a PdfObject$") as exc:
+    with pytest.raises(TypeError, match=r"^Value must be a PdfObject$") as exc:
         do.setdefault(NameObject("/S"), "/GoTo")
     assert exc.value.args[0] == "Value must be a PdfObject"
 

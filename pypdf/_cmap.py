@@ -1,3 +1,4 @@
+import re
 from binascii import Error as BinasciiError
 from binascii import unhexlify
 from functools import partial
@@ -94,12 +95,12 @@ def _parse_encoding(
         if "/BaseFont" in ft and cast(str, ft["/BaseFont"]) in charset_encoding:
             # This will match Symbol and ZapfDingBats
             encoding = dict(
-                zip(range(256), charset_encoding[cast(str, ft["/BaseFont"])])
+                zip(range(256), charset_encoding[cast(str, ft["/BaseFont"])], strict=True)
             )
         else:
             # Set StandardEncoding as fallback option.
             encoding = dict(
-                zip(range(256), charset_encoding["/StandardEncoding"])
+                zip(range(256), charset_encoding["/StandardEncoding"], strict=True)
             )
         # Overwrite the standard encoding with the encoding information from the embedded font file.
         _correct_encoding(embedded_font_encoding, encoding)
@@ -175,7 +176,7 @@ def _parse_encoding(
                     entry=entry,
                 )
     if isinstance(encoding, list):
-        encoding = dict(zip(range(256), encoding))
+        encoding = dict(zip(range(256), encoding, strict=True))
 
     return encoding
 
@@ -222,6 +223,28 @@ def prepare_cm(ft: DictionaryObject) -> bytes:
         cm = b"beginbfrange\n<0000> <0001> <0000>\nendbfrange"
     if isinstance(cm, str):
         cm = cm.encode()
+
+    # Estimate the required amount of structural items to decide whether
+    # the actual splitting makes sense.
+    structural_items = (
+        # Regular split later on.
+        cm.count(b"<")
+        # Replacements at the end.
+        + cm.count(b"\n")
+        + cm.count(b"\r")
+        + cm.count(b"]")
+        # Replacements at the beginning.
+        + 2 * (
+            cm.count(b"beginbfchar")
+            + cm.count(b"endbfchar")
+            + cm.count(b"beginbfrange")
+            + cm.count(b"endbfrange")
+            + cm.count(b"<<")
+            + cm.count(b">>")
+        )
+    )
+    _check_cmap_preparation_size(structural_items)
+
     # we need to prepare cm before due to missing return line in pdf printed
     # to pdf from word
     cm = (
@@ -296,10 +319,20 @@ MAX_CMAP_STRING_BYTES = 512
 MAX_CMAP_CODE_BYTES_LIMIT = MAX_CMAP_CODE_BYTES * 2
 MAX_CMAP_STRING_BYTES_LIMIT = MAX_CMAP_STRING_BYTES * 2
 
+# ~2 structural tokens per mapping, plus CMap header/footer allowance.
+MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS = MAPPING_DICTIONARY_SIZE_LIMIT * 2 + 64
+
 
 def _check_mapping_size(size: int) -> None:
     if size > MAPPING_DICTIONARY_SIZE_LIMIT:
         raise LimitReachedError(f"Maximum /ToUnicode size limit reached: {size} > {MAPPING_DICTIONARY_SIZE_LIMIT}.")
+
+
+def _check_cmap_preparation_size(size: int) -> None:
+    if size > MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS:
+        raise LimitReachedError(
+            f"Maximum /ToUnicode preparation limit reached: {size} > {MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS}."
+        )
 
 
 def _check_token_length(token: bytes, limit: int) -> None:
@@ -332,10 +365,16 @@ def parse_bfrange(
     int_entry: list[int],
     multiline_rg: tuple[int, int] | None,
 ) -> tuple[int, int] | None:
-    lst = line.split()
-    closure_found = False
     entry_count = len(int_entry)
     _check_mapping_size(entry_count)
+
+    # Bound tokenization to the range header, the remaining allowed
+    # destinations, and one extra token to detect a mapping-limit violation.
+    allowed_length = MAPPING_DICTIONARY_SIZE_LIMIT - entry_count
+    max_splits = 3 + max(allowed_length, 0) + 1
+    lst = line.split(maxsplit=max_splits)
+
+    closure_found = False
     decode_utf16 = partial(bytes.decode, encoding="utf-16-be", errors="surrogatepass")
     if multiline_rg is not None:
         a = multiline_rg[0]  # a, b not in the current line
@@ -395,7 +434,18 @@ def parse_bfrange(
     return None if closure_found else (a, b)
 
 
+# Match non-empty tokens using the same separator as the `parse_bfchar` split call.
+_NON_SPACE_RUN = re.compile(rb"[^ ]+")
+
+
 def parse_bfchar(line: bytes, map_dict: dict[Any, Any], int_entry: list[int]) -> None:
+    # Estimate the number of mappings using the number of separators.
+    # Only count tokens exactly when the estimate indicates that the mapping
+    # size limit might be exceeded. This avoids regex scanning for normal CMaps.
+    if len(int_entry) + (line.count(b" ") + 1) // 2 > MAPPING_DICTIONARY_SIZE_LIMIT:
+        token_count = sum(1 for _ in _NON_SPACE_RUN.finditer(line))
+        _check_mapping_size(len(int_entry) + token_count // 2)
+
     lst = [x for x in line.split(b" ") if x]
     lst_length = len(lst)
     if lst_length == 0:
@@ -404,8 +454,6 @@ def parse_bfchar(line: bytes, map_dict: dict[Any, Any], int_entry: list[int]) ->
     if lst_length % 2:
         logger_warning("Ignoring final token of odd-length line %(line)r.", source=__name__, line=line)
 
-    new_count = lst_length // 2
-    _check_mapping_size(len(int_entry) + new_count)  # This can be checked beforehand.
     map_dict[-1] = len(lst[0]) // 2
 
     for index in range(0, lst_length - 1, 2):
@@ -552,6 +600,7 @@ def _derive_encoding_from_type1_font_file(font_data: bytes) -> dict[int, str]:
     if len(encoding_part) < 2:
         return embedded_font_encoding
     txt = encoding_part[1]  # To get the encoding part
+
     lines = txt.replace(b"\r", b"\n").split(b"\n")
     for li in lines:
         # A line should be of format 'dup 63 /question put'

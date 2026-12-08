@@ -19,6 +19,8 @@ import pytest
 from PIL import Image, ImageOps
 
 from pypdf import PdfReader, PdfWriter, apply_configuration
+from pypdf._codecs._codecs import LzwCodec
+from pypdf._codecs._predictors import Predictor
 from pypdf.errors import DependencyError, DeprecationError, LimitReachedError, PdfReadError, PdfStreamError
 from pypdf.filters import (
     ASCII85Decode,
@@ -199,7 +201,7 @@ def test_ascii85decode_five_zero_bytes():
 
     assert ASCII85Decode.decode("!!!!!~>") == ASCII85Decode.decode("z~>")
 
-    for expected, i in zip(exp_outputs, inputs):
+    for expected, i in zip(exp_outputs, inputs, strict=True):
         assert ASCII85Decode.decode(i + "~>") == expected
 
 
@@ -1283,6 +1285,27 @@ def test_lzwdecode__invalid_first_code():
         LZWDecode.decode(data=lzw_data)
 
 
+@pytest.mark.parametrize(
+    ("predictor", "predicted"),
+    [
+        # PNG predictors: Sub for the first row, Up for the second row.
+        (12, b"\x01\x0a\x14\x1e\x1e\x1e\x1e\x02\x01\x01\x01\x01\x01\x01"),
+        # TIFF predictor: horizontal differencing, no filter byte.
+        (2, b"\x0a\x14\x1e\x1e\x1e\x1e\x0b\x15\x1f\x1e\x1e\x1e"),
+    ],
+    ids=["png", "tiff"],
+)
+def test_lzwdecode__predictor(predictor, predicted):
+    parameters = DictionaryObject({
+        NameObject("/Predictor"): NumberObject(predictor),
+        NameObject("/Colors"): NumberObject(3),
+        NameObject("/Columns"): NumberObject(2),
+    })
+    encoded = LzwCodec().encode(predicted)
+
+    assert LZWDecode.decode(encoded, parameters) == b"\x0a\x14\x1e\x28\x32\x3c\x0b\x15\x1f\x29\x33\x3d"
+
+
 @pytest.mark.timeout(10)  # Has been 20 seconds before.
 def test_flatedecode__decode_png_prediction__speed():
     columns = 4096
@@ -1295,7 +1318,7 @@ def test_flatedecode__decode_png_prediction__speed():
         raw[row * row_length] = 0
     data = bytes(raw)
 
-    FlateDecode._decode_png_prediction(data=data, columns=columns, row_length=row_length)
+    Predictor._decode_png_prediction(data=data, columns=columns, row_length=row_length)
 
 
 _LOW_BIT_DEPTH_PNG_PREDICTION = pytest.mark.xfail(
@@ -1389,7 +1412,7 @@ def test_flatedecode__decode_png_prediction__matches_png_decoder(color_type, byt
     with Image.open(BytesIO(png)) as image:
         expected = image.tobytes()
 
-    assert FlateDecode._decode_png_prediction(data=bytes(data), columns=columns, row_length=row_length) == expected
+    assert Predictor._decode_png_prediction(data=bytes(data), columns=columns, row_length=row_length) == expected
 
 
 _FLATE_IMAGE_DATA = (

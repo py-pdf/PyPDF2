@@ -148,7 +148,7 @@ def _get_rectangle(self: Any, name: str, defaults: Iterable[str]) -> RectangleOb
             if not is_null_or_none(retval):
                 break
     if not isinstance(retval, ArrayObject):
-        raise ValueError(f"Expected an array of four values for {name}, got {retval}")
+        raise TypeError(f"Expected an array of four values for {name}, got {retval}")
     if (length := len(retval)) != 4:
         if length > 4:
             # Keep backwards-compatibility with files previously written in a
@@ -968,6 +968,8 @@ class PageObject(DictionaryObject):
         valid values. This property does not affect ``/Contents``.
         """
         rotate_obj = self.get(PageAttributes.ROTATE, 0)
+        if is_null_or_none(rotate_obj):
+            return 0
         return rotate_obj if isinstance(rotate_obj, int) else rotate_obj.get_object()
 
     @rotation.setter
@@ -1027,10 +1029,10 @@ class PageObject(DictionaryObject):
 
     def _merge_resources(
         self,
-        res1: DictionaryObject,
-        res2: DictionaryObject,
-        resource: Any,
-        new_res1: bool = True,
+        original_resources: DictionaryObject,
+        page2_resources: DictionaryObject,
+        resource_type: Any,
+        copy_original: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         try:
             assert isinstance(self.indirect_reference, IndirectObject)
@@ -1056,7 +1058,7 @@ class PageObject(DictionaryObject):
                 value.
 
             """
-            value = page2res.raw_get(base_key)
+            value = page2_type_resources.raw_get(base_key)
             # TODO: a possible improvement for writer, the indirect_reference
             # cannot be found because translated
 
@@ -1066,8 +1068,8 @@ class PageObject(DictionaryObject):
             # to be maximally annoying.
             computed_key = base_key
             idx = 0
-            while computed_key in new_res:
-                if new_res.raw_get(computed_key) == value:
+            while computed_key in merged_type_resources:
+                if merged_type_resources.raw_get(computed_key) == value:
                     # there's already a resource of this name, with the exact
                     # same value
                     return computed_key, True
@@ -1075,34 +1077,34 @@ class PageObject(DictionaryObject):
                 idx += 1
             return computed_key, False
 
-        if new_res1:
-            new_res = DictionaryObject()
-            new_res.update(res1.get(resource, DictionaryObject()).get_object())
+        if copy_original:
+            merged_type_resources = DictionaryObject()
+            merged_type_resources.update(original_resources.get(resource_type, DictionaryObject()).get_object())
         else:
-            new_res = cast(DictionaryObject, res1[resource])
-        page2res = cast(
-            DictionaryObject, res2.get(resource, DictionaryObject()).get_object()
+            merged_type_resources = cast(DictionaryObject, original_resources[resource_type])
+        page2_type_resources = cast(
+            DictionaryObject, page2_resources.get(resource_type, DictionaryObject()).get_object()
         )
-        rename_res = {}
-        for key in page2res:
+        rename_mapping = {}
+        for key in page2_type_resources:
             unique_key, same_value = compute_unique_key(key)
-            newname = NameObject(unique_key)
+            new_name = NameObject(unique_key)
             if key != unique_key:
                 # we have to use a different name for this
-                rename_res[key] = newname
+                rename_mapping[key] = new_name
 
             if not same_value:
                 if is_pdf_writer:
-                    new_res[newname] = page2res.raw_get(key).clone(pdf)
+                    merged_type_resources[new_name] = page2_type_resources.raw_get(key).clone(pdf)
                     with contextlib.suppress(AttributeError):
-                        new_res[newname] = new_res[newname].indirect_reference
+                        merged_type_resources[new_name] = merged_type_resources[new_name].indirect_reference
                 else:
-                    new_res[newname] = page2res.raw_get(key)
-            lst = sorted(new_res.items())
-            new_res.clear()
+                    merged_type_resources[new_name] = page2_type_resources.raw_get(key)
+            lst = sorted(merged_type_resources.items())
+            merged_type_resources.clear()
             for el in lst:
-                new_res[el[0]] = el[1]
-        return new_res, rename_res
+                merged_type_resources[el[0]] = el[1]
+        return merged_type_resources, rename_mapping
 
     @staticmethod
     def _content_stream_rename(
@@ -1127,7 +1129,7 @@ class PageObject(DictionaryObject):
                 # The new content stream parses the data of the old one instead
                 # of copying its operations, so the operands are a list or the
                 # dictionary of an inline image.
-                raise AssertionError(f"Type of operands is {type(operands)}")
+                raise AssertionError(f"Type of operands is {type(operands)}")  # noqa: TRY004
         return stream
 
     @staticmethod
@@ -1137,14 +1139,19 @@ class PageObject(DictionaryObject):
         ctm: CompressedTransformationMatrix,
     ) -> ContentStream:
         """Add transformation matrix at the beginning of the given contents stream."""
-        content_stream = ContentStream(contents, pdf)
-        content_stream.operations.insert(
-            0,
-            (
-                [FloatObject(x) for x in ctm],
-                b"cm",
-            ),
-        )
+        # A content stream is changed in place, without being serialized and parsed again.
+        content_stream = contents if isinstance(contents, ContentStream) else ContentStream(contents, pdf)
+        operands = [FloatObject(x) for x in ctm]
+        if content_stream._operations or not content_stream._data:
+            content_stream._operations.insert(0, (operands, b"cm"))
+            content_stream._data = b""
+        else:
+            # The content is not parsed: the bytes of the operation are put in front, like in isolate_graphics_state().
+            operation = BytesIO()
+            for operand in operands:
+                operand.write_to_stream(operation)
+                operation.write(b" ")
+            content_stream._data = operation.getvalue() + b"cm\n" + content_stream._data
         return content_stream
 
     def _get_contents_as_bytes(self) -> bytes | None:
@@ -1294,16 +1301,16 @@ class PageObject(DictionaryObject):
         rename: dict[str, Any] = {}
         original_resources = cast(DictionaryObject, self.get(PageAttributes.RESOURCES, DictionaryObject()).get_object())
         page2_resources = cast(DictionaryObject, page2.get(PageAttributes.RESOURCES, DictionaryObject()).get_object())
-        new_annots = ArrayObject()
+        new_annotations = ArrayObject()
 
         for page in (self, page2):
             if PageAttributes.ANNOTS in page:
-                annots = page[PageAttributes.ANNOTS]
-                if isinstance(annots, ArrayObject):
-                    new_annots.extend(annots)
-        self[NameObject(PageAttributes.ANNOTS)] = new_annots
+                annotations = page[PageAttributes.ANNOTS]
+                if isinstance(annotations, ArrayObject):
+                    new_annotations.extend(annotations)
+        self[NameObject(PageAttributes.ANNOTS)] = new_annotations
 
-        for res in (
+        for resource_type in (
             Resources.EXT_G_STATE,
             Resources.COLOR_SPACE,
             Resources.PATTERN,
@@ -1312,12 +1319,12 @@ class PageObject(DictionaryObject):
             Resources.FONT,
             Resources.PROPERTIES,
         ):
-            new, new_resource_name = self._merge_resources(
-                original_resources, page2_resources, res
+            merged_type_resources, rename_mapping = self._merge_resources(
+                original_resources, page2_resources, resource_type
             )
-            if new:
-                new_resources[NameObject(res)] = new
-                rename.update(new_resource_name)
+            if merged_type_resources:
+                new_resources[NameObject(resource_type)] = merged_type_resources
+                rename.update(rename_mapping)
 
         # Combine /ProcSet sets, making sure there is a consistent order
         new_resources[NameObject(Resources.PROC_SET)] = ArrayObject(
@@ -1380,7 +1387,7 @@ class PageObject(DictionaryObject):
     def _merge_page_writer(
         self,
         page2: "PageObject",
-        page2transformation: Callable[[Any], ContentStream] | None = None,
+        page2_transformation: Callable[[Any], ContentStream] | None = None,
         ctm: CompressedTransformationMatrix | None = None,
         over: bool = True,
         expand: bool = False,
@@ -1395,10 +1402,10 @@ class PageObject(DictionaryObject):
         if self.get(PageAttributes.RESOURCES, NullObject()).get_object() is not original_resources:
             # missing, null or malformed: the merged resources are stored in a new dictionary
             self[NameObject(PageAttributes.RESOURCES)] = original_resources
-        page2resources = _get_page_resources(page2, inherit=False)
+        page2_resources = _get_page_resources(page2, inherit=False)
 
         rename = {}
-        for res in (
+        for resource_type in (
             Resources.EXT_G_STATE,
             Resources.COLOR_SPACE,
             Resources.PATTERN,
@@ -1407,65 +1414,65 @@ class PageObject(DictionaryObject):
             Resources.FONT,
             Resources.PROPERTIES,
         ):
-            if res in page2resources:
-                if res not in original_resources:
-                    original_resources[NameObject(res)] = DictionaryObject()
-                _, newrename = self._merge_resources(
-                    original_resources, page2resources, res, False
+            if resource_type in page2_resources:
+                if resource_type not in original_resources:
+                    original_resources[NameObject(resource_type)] = DictionaryObject()
+                _, new_rename = self._merge_resources(
+                    original_resources, page2_resources, resource_type, False
                 )
-                rename.update(newrename)
+                rename.update(new_rename)
         # Combine /ProcSet sets
-        if Resources.PROC_SET in page2resources:
+        if Resources.PROC_SET in page2_resources:
             if Resources.PROC_SET not in original_resources:
                 original_resources[NameObject(Resources.PROC_SET)] = ArrayObject()
-            arr = cast(ArrayObject, original_resources[Resources.PROC_SET])
-            for x in cast(ArrayObject, page2resources[Resources.PROC_SET]):
-                if x not in arr:
-                    arr.append(x)
-            arr.sort()
+            procedure_sets = cast(ArrayObject, original_resources[Resources.PROC_SET])
+            for procedure_set in cast(ArrayObject, page2_resources[Resources.PROC_SET]):
+                if procedure_set not in procedure_sets:
+                    procedure_sets.append(procedure_set)
+            procedure_sets.sort()
 
         if not is_null_or_none(page2.get(PageAttributes.ANNOTS, None)):
-            annots = self.get(PageAttributes.ANNOTS, NullObject()).get_object()
-            if not isinstance(annots, ArrayObject):
-                if not is_null_or_none(annots):
+            annotations = self.get(PageAttributes.ANNOTS, NullObject()).get_object()
+            if not isinstance(annotations, ArrayObject):
+                if not is_null_or_none(annotations):
                     logger_warning(
                         "Annotations are not an array: %(annotations)s",
                         source=__name__,
-                        annotations=annots,
+                        annotations=annotations,
                     )
-                annots = ArrayObject()
-                self[NameObject(PageAttributes.ANNOTS)] = annots
+                annotations = ArrayObject()
+                self[NameObject(PageAttributes.ANNOTS)] = annotations
             if ctm is None:
-                trsf = Transformation()
+                transformation = Transformation()
             else:
-                trsf = Transformation(ctm)
-            page2_annots = cast(ArrayObject, page2[PageAttributes.ANNOTS])
+                transformation = Transformation(ctm)
+            page2_annotations = cast(ArrayObject, page2[PageAttributes.ANNOTS])
             configuration = get_configuration()
-            if len(page2_annots) > configuration.annotations_maximum_per_page:
+            if len(page2_annotations) > configuration.annotations_maximum_per_page:
                 raise LimitReachedError(
                     f"Maximum annotations per page exceeded: "
-                    f"{len(page2_annots)} > {configuration.annotations_maximum_per_page}."
+                    f"{len(page2_annotations)} > {configuration.annotations_maximum_per_page}."
                 )
             # Ensure we are working on a copy of the list. Otherwise, if both pages
             # are the same object, we might run into an infinite loop.
-            for a in deepcopy(page2_annots):
-                a = a.get_object()
-                aa = a.clone(
+            for annotation in deepcopy(page2_annotations):
+                annotation = annotation.get_object()
+                annotation_copy = annotation.clone(
                     pdf,
                     ignore_fields=("/P", "/StructParent", "/Parent"),
                     force_duplicate=True,
                 )
-                r = cast(ArrayObject, a["/Rect"])
+                rectangle = cast(ArrayObject, annotation["/Rect"])
                 # Rotation and shear can move the other corners beyond this diagonal.
                 points = [
-                    trsf.apply_on((r[0], r[1]), True),  # Original lower-left corner.
-                    trsf.apply_on((r[2], r[1]), True),  # Original lower-right corner.
-                    trsf.apply_on((r[0], r[3]), True),  # Original upper-left corner.
-                    trsf.apply_on((r[2], r[3]), True),  # Original upper-right corner.
+                    transformation.apply_on((rectangle[0], rectangle[1]), True),  # Original lower-left corner.
+                    transformation.apply_on((rectangle[2], rectangle[1]), True),  # Original lower-right corner.
+                    transformation.apply_on((rectangle[0], rectangle[3]), True),  # Original upper-left corner.
+                    transformation.apply_on((rectangle[2], rectangle[3]), True),  # Original upper-right corner.
                 ]
                 x_coordinates = [point[0] for point in points]
                 y_coordinates = [point[1] for point in points]
-                aa[NameObject("/Rect")] = ArrayObject(
+                annotation_copy[NameObject("/Rect")] = ArrayObject(
                     (
                         min(x_coordinates),
                         min(y_coordinates),
@@ -1473,12 +1480,12 @@ class PageObject(DictionaryObject):
                         max(y_coordinates),
                     )
                 )
-                if "/QuadPoints" in a:
-                    q = cast(ArrayObject, a["/QuadPoints"])
-                    aa[NameObject("/QuadPoints")] = ArrayObject(
+                if "/QuadPoints" in annotation:
+                    quad_points = cast(ArrayObject, annotation["/QuadPoints"])
+                    annotation_copy[NameObject("/QuadPoints")] = ArrayObject(
                         value
-                        for i in range(0, len(q), 2)
-                        for value in trsf.apply_on((q[i], q[i + 1]), True)
+                        for i in range(0, len(quad_points), 2)
+                        for value in transformation.apply_on((quad_points[i], quad_points[i + 1]), True)
                     )
                 # The /Rect update above only repositions and resizes the
                 # annotation's bounding box; it does not touch the
@@ -1487,11 +1494,11 @@ class PageObject(DictionaryObject):
                 from pypdf.generic._appearance_stream import (  # noqa: PLC0415
                     transform_annotation_appearance,
                 )
-                transform_annotation_appearance(aa, trsf)
+                transform_annotation_appearance(annotation_copy, transformation)
                 with contextlib.suppress(KeyError):
-                    aa["/Popup"][NameObject("/Parent")] = aa.indirect_reference
-                aa[NameObject("/P")] = self.indirect_reference
-                annots.append(aa.indirect_reference)
+                    annotation_copy["/Popup"][NameObject("/Parent")] = annotation_copy.indirect_reference
+                annotation_copy[NameObject("/P")] = self.indirect_reference
+                annotations.append(annotation_copy.indirect_reference)
 
         new_content_array = ArrayObject()
         original_content = self.get_contents()
@@ -1499,11 +1506,11 @@ class PageObject(DictionaryObject):
             original_content.isolate_graphics_state()
             new_content_array.append(original_content)
 
-        page2content = page2.get_contents()
-        if page2content is not None:
+        page2_content = page2.get_contents()
+        if page2_content is not None:
             configuration = get_configuration()
             rect = getattr(page2, configuration.page_merge_box)
-            page2content.operations.insert(
+            page2_content.operations.insert(
                 0,
                 (
                     map(
@@ -1518,18 +1525,18 @@ class PageObject(DictionaryObject):
                     b"re",
                 ),
             )
-            page2content.operations.insert(1, ([], b"W"))
-            page2content.operations.insert(2, ([], b"n"))
-            if page2transformation is not None:
-                page2content = page2transformation(page2content)
-            page2content = PageObject._content_stream_rename(
-                page2content, rename, self.pdf
+            page2_content.operations.insert(1, ([], b"W"))
+            page2_content.operations.insert(2, ([], b"n"))
+            if page2_transformation is not None:
+                page2_content = page2_transformation(page2_content)
+            page2_content = PageObject._content_stream_rename(
+                page2_content, rename, self.pdf
             )
-            page2content.isolate_graphics_state()
+            page2_content.isolate_graphics_state()
             if over:
-                new_content_array.append(page2content)
+                new_content_array.append(page2_content)
             else:
-                new_content_array.insert(0, page2content)
+                new_content_array.insert(0, page2_content)
 
         # if expanding the page to fit a new page, calculate the new media box size
         if expand:
@@ -1760,25 +1767,23 @@ class PageObject(DictionaryObject):
                             rectangle[3] = FloatObject(float(rectangle[3]) * sy)
 
         if PageAttributes.VP in self:
-            viewport = self[PageAttributes.VP]
-            if isinstance(viewport, ArrayObject):
-                bbox = viewport[0]["/BBox"]
-            else:
-                bbox = viewport["/BBox"]  # type: ignore[index]
-            scaled_bbox = RectangleObject(
-                (
-                    float(bbox[0]) * sx,
-                    float(bbox[1]) * sy,
-                    float(bbox[2]) * sx,
-                    float(bbox[3]) * sy,
-                )
-            )
-            if isinstance(viewport, ArrayObject):
-                self[NameObject(PageAttributes.VP)][NumberObject(0)][  # type: ignore[index]
-                    NameObject("/BBox")
-                ] = scaled_bbox
-            else:
-                self[NameObject(PageAttributes.VP)][NameObject("/BBox")] = scaled_bbox  # type: ignore[index]
+            viewports = self[PageAttributes.VP]
+            if not isinstance(viewports, ArrayObject):
+                # /VP has to be an array, but a single dictionary is scaled as well.
+                viewports = ArrayObject([viewports])
+            for viewport in viewports:
+                viewport_obj = viewport.get_object()
+                bbox = viewport_obj.get("/BBox") if isinstance(viewport_obj, DictionaryObject) else None
+                if isinstance(bbox, IndirectObject):
+                    bbox = bbox.get_object()
+                if not isinstance(bbox, ArrayObject) or len(bbox) != 4:
+                    logger_warning(
+                        "Not scaling the viewport without a valid /BBox: %(viewport)s",
+                        source=__name__,
+                        viewport=viewport_obj,
+                    )
+                    continue
+                viewport_obj[NameObject("/BBox")] = RectangleObject(bbox).scale(sx, sy)
 
     def scale_by(self, factor: float) -> None:
         """
@@ -1891,7 +1896,7 @@ class PageObject(DictionaryObject):
         obj: DictionaryObject,
         pdf: Any,
         orientations: tuple[int, ...] = (0, 90, 180, 270),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         content_key: str | None = PageAttributes.CONTENTS,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
@@ -1928,8 +1933,8 @@ class PageObject(DictionaryObject):
                     font_resource_object = cast(DictionaryObject, font_resources_dict[font_resource].get_object())
                     font_resources[font_resource] = font_resource_object
                     fonts[font_resource] = Font.from_font_resource(font_resource_object)
-                    # Override space width, if applicable
-                    if fonts[font_resource].character_widths.get(fonts[font_resource].space_char, 0) == 0:
+                    # Override space width, if the user supplied a space_width value
+                    if isinstance(space_width, (float, int)):
                         fonts[font_resource].space_width = space_width
                 except (AttributeError, TypeError):
                     pass
@@ -1967,15 +1972,13 @@ class PageObject(DictionaryObject):
                 extractor.process_operation(b"T*", [])
                 extractor.process_operation(b"Tj", operands[2:])
             elif operator == b"TJ":
-                # The space width may be smaller than the font width, so the width should be 95%.
-                _confirm_space_width = extractor._space_width * 0.95
                 if operands and isinstance(operands[0], ArrayObject):
                     for op in operands[0]:
                         # A name is a str too, but not text to show
                         if isinstance(op, (str, bytes)) and not isinstance(op, NameObject):
                             extractor.process_operation(b"Tj", [op])
                         if isinstance(op, (int, float, NumberObject, FloatObject)):
-                            extractor.process_tj_offset(float(op), _confirm_space_width)
+                            extractor.process_tj_offset(float(op))
             elif operator == b"TD" and len(operands) >= 2:
                 # a non-numeric ty leaves the leading unchanged, like a non-numeric TL
                 if isinstance(operands[1], (int, float)):
@@ -2056,7 +2059,7 @@ class PageObject(DictionaryObject):
         resources_dict: DictionaryObject,
         operands: Any,
         orientations: tuple[int, ...] = (0, 90, 180, 270),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None = None,
@@ -2216,7 +2219,7 @@ class PageObject(DictionaryObject):
         self,
         *args: Any,
         orientations: int | tuple[int, ...] = (0, 90, 180, 270),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None = None,
@@ -2247,8 +2250,7 @@ class PageObject(DictionaryObject):
                 note: currently only 0 (up),90 (turned left), 180 (upside down),
                 270 (turned right)
                 Silently ignored in "layout" mode.
-            space_width: force default space width
-                if not extracted from font (default: 200)
+            space_width: override default space width
                 Silently ignored in "layout" mode.
             visitor_operand_before: function to be called before processing an operation.
                 It has four arguments: operator, operand-arguments,
@@ -2353,7 +2355,7 @@ class PageObject(DictionaryObject):
         self,
         xform: EncodedStreamObject,
         orientations: tuple[int, ...] = (0, 90, 270, 360),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None = None,
@@ -2367,7 +2369,7 @@ class PageObject(DictionaryObject):
         Args:
             xform:
             orientations:
-            space_width:  force default space width (if not extracted from font (default 200)
+            space_width: override default space width
             visitor_operand_before:
             visitor_operand_after:
             visitor_text:
@@ -2513,6 +2515,24 @@ class PageObject(DictionaryObject):
         return Action._delete(self, trigger)
 
 
+def _get_kid_position(
+    kids: ArrayObject, ind: IndirectObject, index: int, pages: Sequence[PageObject]
+) -> int:
+    """
+    Position in ``kids`` of the reference to the page at document ``index``.
+
+    A page can be referenced more than once, so ``kids.index()`` may find the
+    wrong reference.
+    """
+    if len(kids) == len(pages) and kids[index] == ind:
+        return index  # flat page tree, as PdfWriter keeps it
+    occurrences = kids.count(ind)
+    if occurrences > 1 and sum(ind == page.indirect_reference for page in pages) == occurrences:
+        earlier = sum(ind == page.indirect_reference for page in pages[:index])
+        return [i for i, kid in enumerate(kids) if kid == ind][earlier]
+    return kids.index(ind)
+
+
 class _VirtualList(Sequence[PageObject]):
     def __init__(
         self,
@@ -2570,6 +2590,7 @@ class _VirtualList(Sequence[PageObject]):
             raise IndexError("Index out of range")
         ind = self[index].indirect_reference
         assert ind is not None
+        page_ref = ind  # ind moves up the tree below; page_ref keeps the narrowed type
         parent: PdfObject | None = cast(DictionaryObject, ind.get_object()).get(
             "/Parent", None
         )
@@ -2577,8 +2598,9 @@ class _VirtualList(Sequence[PageObject]):
         while parent is not None:
             parent = cast(DictionaryObject, parent.get_object())
             try:
-                i = cast(ArrayObject, parent["/Kids"]).index(ind)
-                del cast(ArrayObject, parent["/Kids"])[i]
+                kids = cast(ArrayObject, parent["/Kids"])
+                i = _get_kid_position(kids, page_ref, index, self) if first else kids.index(ind)
+                del kids[i]
                 first = False
                 try:
                     assert ind is not None
