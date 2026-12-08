@@ -494,7 +494,7 @@ class ImageFile:
 
         Raises:
             ImportError: If Pillow is not installed.
-            ValueError: If the image cannot be replaced in its current state.
+            TypeError: If the image cannot be replaced in its current state.
             TypeError: If new_image is not a PIL Image.
 
         Note:
@@ -512,10 +512,10 @@ class ImageFile:
         from .generic._image_xobject import _xobj_to_image  # noqa: PLC0415
 
         if self.indirect_reference is None:
-            raise ValueError("Cannot replace an inline image.")
+            raise TypeError("Cannot replace an inline image.")
 
         if not hasattr(self.indirect_reference.pdf, "_id_translated"):
-            raise ValueError(
+            raise TypeError(
                 "Cannot replace an image not belonging to a PdfWriter."
             )
 
