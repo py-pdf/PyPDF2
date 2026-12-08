@@ -44,7 +44,7 @@ def test_get_display_str_caches_repeated_character_lookups(monkeypatch) -> None:
         tm_matrix=[1, 0, 0, 1, 0, 0],
         font_resource=None,
         font=font,
-        text_operands=operands,
+        codes=operands,
         font_size=12,
         rtl_dir=False,
         visitor_text=None,
@@ -69,14 +69,14 @@ def test_get_display_str_skips_character_lookups_without_rtl_characters(monkeypa
 
     monkeypatch.setattr(text_extraction, "is_char_neutral", counted_neutral)
 
-    def get_display_str(text_operands: str) -> tuple[str, bool, str]:
+    def get_display_str(codes: str) -> tuple[str, bool, str]:
         return text_extraction.get_display_str(
             text="x",
             cm_matrix=[1, 0, 0, 1, 0, 0],
             tm_matrix=[1, 0, 0, 1, 0, 0],
             font_resource=None,
             font=font,
-            text_operands=text_operands,
+            codes=codes,
             font_size=12,
             rtl_dir=False,
             visitor_text=None,
@@ -135,7 +135,7 @@ def test_get_display_str_invalidates_caches_after_visitor_callback(monkeypatch) 
         tm_matrix=[1, 0, 0, 1, 0, 0],
         font_resource=None,
         font=font,
-        text_operands="AאA",
+        codes="AאA",
         font_size=12,
         rtl_dir=False,
         visitor_text=visitor_text,

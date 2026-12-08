@@ -2475,3 +2475,35 @@ def test_get_destination_page_number__page_given_as_object(create_document, get_
     destination = Destination("Destination", get_page(document), Fit.fit())
 
     assert document.get_destination_page_number(destination) == expected
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "/Names",
+        "/Dests"
+    ]
+)
+def test_named_destinations__names_limit(key: str) -> None:
+    writer = PdfWriter()
+
+    names = [TextStringObject(f"name{i}") for i in range(3)]
+    if key == "/Names":
+        tree = TreeObject()
+        tree[NameObject(key)] = ArrayObject(
+            item
+            for name in names
+            for item in (name, NullObject())
+        )
+    else:
+        tree = DictionaryObject({
+            name: NullObject() for name in names
+        })
+    writer.root_object[NameObject("/Names")] = DictionaryObject({NameObject("/Dests"): writer._add_object(tree)})
+
+    with apply_configuration(named_destinations_maximum_entries=2), pytest.raises(
+            expected_exception=LimitReachedError,
+            match=r"^Maximum named destination entry limit exceeded: 4 > 2\.$",
+    ):
+        _ = writer.named_destinations

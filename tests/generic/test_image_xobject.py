@@ -518,6 +518,21 @@ def test_get_imagemode__color_components_out_of_range() -> None:
     assert _get_image_mode("/Unknown", 99, "") == ("", False)
 
 
+def test_xobj_to_image__non_positive_dimensions() -> None:
+    x_object = StreamObject()
+    x_object[NameObject(ImageAttributes.WIDTH)] = NumberObject(0)
+    x_object[NameObject(ImageAttributes.HEIGHT)] = NumberObject(1)
+    x_object[NameObject("/BitsPerComponent")] = NumberObject(8)
+    x_object[NameObject(ImageAttributes.COLOR_SPACE)] = NameObject(ColorSpaces.DEVICE_GRAY)
+    x_object.set_data(b"\x00")
+
+    with pytest.raises(
+        PdfReadError,
+        match=r"^Image width and height must be positive, got 0x1\.$",
+    ):
+        _xobj_to_image(x_object)
+
+
 def test_xobj_to_image__color_components_out_of_range() -> None:
     """An image with an out-of-range /Colors value degrades to PdfReadError."""
     x_object = StreamObject()
