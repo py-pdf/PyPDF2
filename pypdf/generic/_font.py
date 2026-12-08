@@ -1074,7 +1074,7 @@ class Font:
                 characters.extend(encoding.get(ord(code), code))
         return characters
 
-    def get_spacing(self, codes: str, character_spacing: float, word_spacing: float) -> float:
+    def get_spacing(self, codes: str, *, character_spacing: float, word_spacing: float) -> float:
         """
         Get the character and word spacing that showing the character codes adds.
 
@@ -1106,6 +1106,7 @@ class Font:
     def get_advance(
         self,
         codes: str,
+        *,
         font_size: float,
         character_spacing: float = 0.0,
         word_spacing: float = 0.0,
@@ -1145,7 +1146,7 @@ class Font:
                 width += self.space_width
             else:
                 width += character_widths.get(code, default_width)
-        spacing = self.get_spacing(codes, character_spacing, word_spacing)
+        spacing = self.get_spacing(codes, character_spacing=character_spacing, word_spacing=word_spacing)
         return (width * font_size + spacing * 1000) * horizontal_scaling
 
     def can_encode(self, text: str) -> bool:

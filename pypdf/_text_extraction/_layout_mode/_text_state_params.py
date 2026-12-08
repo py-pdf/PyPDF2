@@ -83,7 +83,10 @@ class TextStateParams:
         # code (Tw does not apply to it), and a space narrowed by Tc would turn
         # every gap into too many spaces.
         space_glyph_tx = (
-            self.font.get_advance(self.font.space_char, self.font_size, horizontal_scaling=self.Tz / 100.0) / 1000.0
+            self.font.get_advance(
+                self.font.space_char, font_size=self.font_size, horizontal_scaling=self.Tz / 100.0
+            )
+            / 1000.0
         )
         self.space_tx = round(max(space_glyph_tx, self.word_tx(self.font.space_char)), 3)
         self.font_height = self.font_size * math.sqrt(
@@ -142,7 +145,13 @@ class TextStateParams:
         """
         codes = self._raw_chars if isinstance(word, bytes) else word
         horizontal_scaling = self.Tz / 100.0
-        advance = self.font.get_advance(codes, self.font_size, self.Tc, self.Tw, horizontal_scaling)
+        advance = self.font.get_advance(
+            codes,
+            font_size=self.font_size,
+            character_spacing=self.Tc,
+            word_spacing=self.Tw,
+            horizontal_scaling=horizontal_scaling,
+        )
         return (advance - td_offset * self.font_size * horizontal_scaling) / 1000.0
 
     @staticmethod

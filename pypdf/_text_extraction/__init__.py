@@ -237,17 +237,28 @@ def get_text_operands(
     operand = operands[0]
     if not isinstance(operand, str):
         codes = font.decode(operand)
-        return codes, False, font.get_advance(codes, font_size, character_spacing, word_spacing, horizontal_scaling)
+        advance = font.get_advance(
+            codes,
+            font_size=font_size,
+            character_spacing=character_spacing,
+            word_spacing=word_spacing,
+            horizontal_scaling=horizontal_scaling,
+        )
+        return codes, False, advance
     # A str operand has no codes to measure: the glyph widths are those of its
     # characters, and the spacing is that of the codes it was read from.
     if isinstance(operand, TextStringObject):
         # A content stream that was not parsed as bytes, like one changed by a
         # PdfWriter, has text strings.
-        spacing = font.get_spacing(font.decode(operand.get_original_bytes()), character_spacing, word_spacing)
+        spacing = font.get_spacing(
+            font.decode(operand.get_original_bytes()),
+            character_spacing=character_spacing,
+            word_spacing=word_spacing,
+        )
     else:
         # The " " that process_tj_offset adds for a gap in a TJ array: no code was shown.
         spacing = 0.0
-    return operand, True, (font.get_advance(operand, font_size) + spacing * 1000) * horizontal_scaling
+    return operand, True, (font.get_advance(operand, font_size=font_size) + spacing * 1000) * horizontal_scaling
 
 
 def get_display_str(
