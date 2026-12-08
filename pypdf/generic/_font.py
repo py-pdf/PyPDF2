@@ -18,7 +18,7 @@ from pypdf.generic import (
     TextStringObject,
 )
 
-from .._cmap import get_encoding
+from .._cmap import CMapCodec, get_encoding
 from .._codecs import encoding_dict_from_named_encoding
 from .._codecs.adobe_glyphs import adobe_glyphs
 from .._utils import logger_warning
@@ -124,7 +124,7 @@ class Font:
     Attributes:
         name: Font name, derived from ``font["/BaseFont"]``
         character_map: The font's character map
-        encoding: Font encoding. Must be a dict for a simple font, and string otherwise.
+        encoding: Font encoding. Must be a dict for a simple font, and a string or CMapCodec otherwise.
         sub_type: The font type, such as Type1, TrueType, or Type3.
         font_descriptor: Font metrics, including a mapping of characters to widths
         character_widths: A mapping of characters to widths
@@ -136,7 +136,7 @@ class Font:
     """
 
     name: str
-    encoding: str | dict[int, str]
+    encoding: str | dict[int, str] | CMapCodec
     character_map: dict[Any, Any] = field(default_factory=dict)
     sub_type: str = "Unknown"
     font_descriptor: FontDescriptor = field(default_factory=FontDescriptor)
@@ -149,7 +149,7 @@ class Font:
     def _collect_tt_t1_character_widths(
         pdf_font_dict: DictionaryObject,
         char_map: dict[Any, Any],
-        encoding: str | dict[int, str],
+        encoding: str | dict[int, str] | CMapCodec,
         current_widths: dict[str, float],
         width_scale: float | None = None,
     ) -> None:
@@ -296,7 +296,7 @@ class Font:
 
     @staticmethod
     def _get_space_char(
-        encoding: str | dict[int, str],
+        encoding: str | dict[int, str] | CMapCodec,
         character_map: dict[Any, Any],
     ) -> str:
         space_char = " "
@@ -469,9 +469,9 @@ class Font:
                         pdf_font_dict, character_map, encoding, character_widths, width_scale
                     )
 
-                elif name in CORE_FONT_METRICS:
+                elif name in CORE_FONT_METRICS and isinstance(encoding, dict):
                     font_descriptor = CORE_FONT_METRICS[name].font_descriptor
-                    for code, character in cast(dict[int, str], encoding).items():
+                    for code, character in encoding.items():
                         # Look up the width using the glyph name from the encoding
                         if character in CORE_FONT_METRICS[name].character_widths:
                             character_widths[chr(code)] = CORE_FONT_METRICS[name].character_widths[character]
@@ -828,6 +828,11 @@ class Font:
                 glyph_id_str = str(glyph_id)
                 reverse_cmap[unicode_char] = glyph_id_str
                 encoding_cmap[glyph_id_str] = glyph_id_str.encode(self.encoding)
+        elif isinstance(self.encoding, CMapCodec):
+            for glyph_id, unicode_char in self.character_map.items():
+                glyph_id_str = str(glyph_id)
+                reverse_cmap[unicode_char] = glyph_id_str
+                encoding_cmap[glyph_id_str] = self.encoding.encode(glyph_id_str)[0]
         else:  # Encoding is a dict, which means we are dealing with a simple font
             for character_code, unicode_char in self.encoding.items():
                 character_str = chr(character_code)
@@ -1034,6 +1039,11 @@ class Font:
         """
         if isinstance(self.encoding, dict):  # Simple font: one byte per code
             return "".join(map(chr, data))
+        if isinstance(self.encoding, CMapCodec):
+            try:
+                return self.encoding.decode(data, "surrogatepass")[0]
+            except UnicodeDecodeError:
+                return self.encoding.decode(data, "replace")[0]
         try:
             return data.decode(self.encoding, "surrogatepass")
         except UnicodeDecodeError:

@@ -1,4 +1,5 @@
 """Test the pypdf_cmap module."""
+import codecs
 import sys
 from io import BytesIO
 from unittest import mock
@@ -7,6 +8,7 @@ import pytest
 
 from pypdf import PdfReader, PdfWriter
 from pypdf._cmap import (
+    CMapCodec,
     __parse_bfrange__decode,
     _check_token_length,
     _derive_encoding_from_cff_type1_font_file,
@@ -1267,3 +1269,243 @@ def test_parse_bfchar__mapping_size_is_being_recalculated(line: bytes) -> None:
             mock.patch("pypdf._cmap._check_mapping_size") as check_mock:
         parse_bfchar(line=line, int_entry=int_entry, map_dict={})
     check_mock.assert_called_once_with(10)
+
+
+def _make_embedded_cmap_pdf(
+    cmap_data: bytes,
+    content_bytes: bytes,
+    to_unicode_data: bytes | None = None,
+    cmap_dict_extra: dict[NameObject, PdfObject] | None = None,
+) -> bytes:
+    """Build a minimal PDF with a Type0 font using an embedded CMap stream as /Encoding."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    cmap_stream = DecodedStreamObject()
+    cmap_stream.set_data(cmap_data)
+    cmap_stream[NameObject("/Type")] = NameObject("/CMap")
+    if cmap_dict_extra:
+        cmap_stream.update(cmap_dict_extra)
+    cid_font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/CIDFontType2"),
+        NameObject("/BaseFont"): NameObject("/TestCID"),
+        NameObject("/DW"): NumberObject(500),
+        NameObject("/W"): ArrayObject([NumberObject(1), ArrayObject([NumberObject(600)])]),
+    })
+    type0_font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type0"),
+        NameObject("/BaseFont"): NameObject("/TestType0"),
+        NameObject("/Encoding"): writer._add_object(cmap_stream),
+        NameObject("/DescendantFonts"): ArrayObject([writer._add_object(cid_font)]),
+    })
+    if to_unicode_data is not None:
+        to_unicode = DecodedStreamObject()
+        to_unicode.set_data(to_unicode_data)
+        type0_font[NameObject("/ToUnicode")] = writer._add_object(to_unicode)
+    content_stream = DecodedStreamObject()
+    content_stream.set_data(content_bytes)
+    page.update({
+        NameObject("/Contents"): writer._add_object(content_stream),
+        NameObject("/Resources"): DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(type0_font)})
+        }),
+    })
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_embedded_cmap_type0_two_byte_extract_text() -> None:
+    """Regression test for #4379: embedded 2-byte CMap /Encoding must not emit NUL bytes."""
+    cmap_data = (
+        b"begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> def\n"
+        b"/CMapName /Custom-H def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+        b"1 begincidrange\n<0000> <FFFF> 0\nendcidrange\nendcmap\n"
+    )
+    to_unicode_data = b"beginbfchar\n<0001> <0048>\n<0002> <0069>\n<0003> <0021>\nendbfchar\n"
+    reader = PdfReader(BytesIO(_make_embedded_cmap_pdf(
+        cmap_data=cmap_data,
+        content_bytes=b"BT /F1 12 Tf 72 720 Td <000100020003> Tj ET",
+        to_unicode_data=to_unicode_data,
+    )))
+    assert reader.pages[0].extract_text() == "Hi!"
+    assert reader.pages[0].extract_text(extraction_mode="layout").strip() == "Hi!"
+    font = Font.from_font_resource(reader.pages[0]["/Resources"]["/Font"]["/F1"].get_object())
+    assert isinstance(font.encoding, CMapCodec)
+    assert isinstance(font.encoding, codecs.Codec)
+    assert font.can_encode("Hi!") is True
+    assert font.can_encode("?") is False
+    reverse_cmap, encoding_cmap = font._get_typographic_maps()
+    assert reverse_cmap["H"] == "\x01"
+    assert encoding_cmap["\x01"] == b"\x00\x01"
+
+
+def test_embedded_cmap_variable_length_and_utf8() -> None:
+    """Variable-length 1-4 byte embedded CMaps (including UTF-8 CMap streams) decode cleanly."""
+    cmap_var = (
+        b"2 begincodespacerange\n<00> <7F>\n<8000> <FFFF>\nendcodespacerange\n"
+        b"1 begincidrange\n<00> <7F> 0\nendcidrange\n1 begincidchar\n<8001> 200\nendcidchar\n"
+    )
+    to_unicode_var = b"beginbfchar\n<41> <0041>\n<20> <0020>\n<8001> <4E2D>\nendbfchar\n"
+    reader = PdfReader(BytesIO(_make_embedded_cmap_pdf(
+        cmap_data=cmap_var,
+        content_bytes=b"BT /F1 12 Tf 72 720 Td <41208001> Tj ET",
+        to_unicode_data=to_unicode_var,
+    )))
+    assert reader.pages[0].extract_text() == "A 中"
+
+    unijis_utf8_cmap = (
+        b"%!PS-Adobe-3.0 Resource-CMap\nbegincmap\n/CMapName/UniJIS-UTF8-H def\n"
+        b"4 begincodespacerange\n<00><7f>\n<c080><dfbf>\n<e08080><efbfbf>\n<f0808080><f7bfbfbf>\nendcodespacerange\n"
+        b"1 beginnotdefrange\n<00><1f>1\nendnotdefrange\n1 beginnotdefchar\n<7f>2\nendnotdefchar\n"
+        b"1 begincidchar\n<e0>151\nendcidchar\n1 begincidrange\n<e285a0><e285a9>7575\nendcidrange\nendcmap\n"
+    )
+    reader_utf8 = PdfReader(BytesIO(_make_embedded_cmap_pdf(
+        cmap_data=unijis_utf8_cmap,
+        content_bytes=b"BT /F1 12 Tf 72 720 Td (TASK\xe2\x85\xa1 Check\xe0up) Tj ET",
+        cmap_dict_extra={NameObject("/CMapName"): NameObject("/UniJIS-UTF8-H")},
+    )))
+    assert reader_utf8.pages[0].extract_text() == "TASKⅡ Checkàup"
+    codec = Font.from_font_resource(reader_utf8.pages[0]["/Resources"]["/Font"]["/F1"].get_object()).encoding
+    assert isinstance(codec, CMapCodec)
+    assert (codec.lookup_cid(b"\xe0"), codec.lookup_cid(b"\xe2\x85\xa1"), codec.lookup_cid(b"\x7f")) == (151, 7576, 2)
+    assert (codec.lookup_cid(b"\x05"), codec.lookup_cid(b"\x50")) == (1, None)
+    assert codec.encode("TASKⅡ") == (b"TASK\xe2\x85\xa1", 5)
+
+
+def test_embedded_cmap_bfchar_and_bfrange() -> None:
+    """Embedded CMap with bfchar/bfrange (hex, empty, glyph names, multiline arrays) works."""
+    cmap_stream = DecodedStreamObject()
+    cmap_stream.set_data(
+        b"2 begincodespacerange\n<00> <7F>\n<8000> <80FF>\nendcodespacerange\n"
+        b"4 beginbfchar\n<01> <0041>\n<02> <>\n<03> /B\n<04> /UnknownGlyphName\nendbfchar\n"
+        b"3 beginbfrange\n<10> <12> <0061>\n<20> <21> [<0078> /y]\n<8001> <8002> [\n<4E2D>\n<6587> ]\nendbfrange\n"
+    )
+    ft = DictionaryObject({NameObject("/Subtype"): NameObject("/Type0"), NameObject("/Encoding"): cmap_stream})
+    codec, _ = get_encoding(ft)
+    assert isinstance(codec, CMapCodec)
+    assert codec.decode(b"\x01\x02\x03\x04\x10\x11\x12\x20\x21\x80\x01\x80\x02") == ("AB/UnknownGlyphNameabcxy中文", 13)
+    assert codec.encode("Ax中") == (b"\x01\x20\x80\x01", 3)
+
+
+def test_embedded_cmap_usecmap_variants() -> None:
+    """Embedded CMap streams honor /UseCMap (dict name/stream) and inline usecmap directives."""
+    def _parse(data: bytes | str, extra: dict[NameObject, PdfObject] | None = None) -> CMapCodec:
+        stream = DecodedStreamObject()
+        stream.set_data(data)
+        if extra:
+            stream.update(extra)
+        codec = _parse_encoding(DictionaryObject({NameObject("/Encoding"): stream}))
+        assert isinstance(codec, CMapCodec)
+        return codec
+
+    codec_id = _parse(b"begincmap\n/Identity-H usecmap\nendcmap\n")
+    assert codec_id.decode(b"\x00A\x00B") == ("AB", 4)
+    assert codec_id.encode("AB") == (b"\x00A\x00B", 2)
+    assert codec_id.count_codes(b"\x00 \x00A") == (2, 0)
+
+    codec_sjis = _parse(b"begincmap\n/90ms-RKSJ-H usecmap\nendcmap\n")
+    sjis_bytes = "あ A".encode("cp932")
+    assert codec_sjis.decode(sjis_bytes) == ("あ A", len(sjis_bytes))
+    assert codec_sjis.count_codes(sjis_bytes) == (3, 1)
+
+    assert _parse("begincmap\n/Custom-UCS2-H usecmap\nendcmap\n").base_encoding == "utf-16-be"
+
+    codec_utf8_body = _parse(
+        b"begincmap\n/CMapName /Custom-UTF8-H def\n/Unknown-CMap usecmap\nusecmap\n"
+        b"1 begincodespacerange <00> <7F> endcodespacerange\nendcmap\n"
+    )
+    assert codec_utf8_body.is_utf8 is True
+    assert codec_utf8_body.base_encoding is None
+
+    codec_dict_name = _parse(b"begincmap\nendcmap\n", {NameObject("/UseCMap"): NameObject("/UniGB-UTF8-H")})
+    assert codec_dict_name.base_encoding == "utf-8"
+    assert codec_dict_name.is_utf8 is True
+
+    parent_stream = DecodedStreamObject()
+    parent_stream.set_data(
+        b"/Identity-H usecmap\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n"
+        b"1 begincidchar <0001> 10 endcidchar\n"
+    )
+    codec_child = _parse(
+        b"/MyCustomParent usecmap\n1 begincidchar <0002> 20 endcidchar\n", {NameObject("/UseCMap"): parent_stream}
+    )
+    assert codec_child.base_encoding == "utf-16-be"
+    assert (codec_child.lookup_cid(b"\x00\x01"), codec_child.lookup_cid(b"\x00\x02")) == (10, 20)
+
+    # Self-referential /UseCMap stream must not infinitely recurse; cidrange derives fallback codespace.
+    cyclic_stream = DecodedStreamObject()
+    cyclic_stream[NameObject("/UseCMap")] = cyclic_stream
+    cyclic_stream.set_data(b"1 begincidrange <0000> <00FF> 0 endcidrange\n")
+    codec_cyclic = _parse_encoding(DictionaryObject({NameObject("/Encoding"): cyclic_stream}))
+    assert isinstance(codec_cyclic, CMapCodec)
+    assert codec_cyclic.decode(b"\x00A") == ("A", 2)
+
+
+def test_embedded_cmap_malformed_lines_and_limits(caplog: pytest.LogCaptureFixture) -> None:
+    """Malformed CMap entries log warnings and security limits raise LimitReachedError."""
+    malformed = DecodedStreamObject()
+    malformed.set_data(
+        b"begincodespacerange\n<00> <FFFF>\n<FF> <00>\n<00> <7F>\nendcodespacerange\n"
+        b"begincidchar\n<01> -5\nendcidchar\n"
+        b"begincidrange\n<01> <0005> 1\n<05> <01> 1\nendcidrange\n"
+        b"beginbfrange\n<01> <0005> <0041>\n<05> <01> <0041>\n<01> <02> -1\n<01>\n"
+        b"<0000> <0002> <FFFF>\n<01> <01> [<0041> <0042>]\n<FF> <FF> [<0041> <0042>]\nendbfrange\n"
+    )
+    codec = _parse_encoding(DictionaryObject({NameObject("/Encoding"): malformed}))
+    assert isinstance(codec, CMapCodec)
+    assert codec.codespace_ranges == ((b"\x00", b"\x7f"),)
+    assert codec.bf_map == {b"\x01": "A", b"\xff": "A"}
+    assert "Skipping broken CMap line" in caplog.text
+
+    for payload in (
+        b"beginbfrange\n<000000> <020000> <0000>\nendbfrange\n",
+        b"begincodespacerange\n<" + b"00" * 9 + b"> <" + b"FF" * 9 + b">\nendcodespacerange\n",
+    ):
+        stream = DecodedStreamObject()
+        stream.set_data(payload)
+        with pytest.raises(LimitReachedError):
+            _parse_encoding(DictionaryObject({NameObject("/Encoding"): stream}))
+
+
+def test_cmap_codec_decode_encode_error_handlers_and_edge_cases() -> None:
+    """Exercise CMapCodec decode/encode error handling, fallbacks, and count_codes."""
+    codec_3b = CMapCodec(
+        codespace_ranges=[(b"\x00", b"\x7f"), (b"\xe0\x80\x80", b"\xef\xbf\xbf")],
+        cid_map={b"\xe1\x80\x80": 65, b"\xe2\x80\x80": -1},
+        cid_ranges=[(b"\xe3\x80\x80", b"\xe3\x80\x85", 66)],
+        notdef_ranges=[(b"\xe4\x80\x80", b"\xe4\x80\x85", 67)],
+        base_encoding="ascii",
+    )
+    assert codec_3b.decode(b"A\xe1\x80\x80\xe3\x80\x81\xe4\x80\x82") == ("AACC", 10)
+    for bad in (b"\xff", b"\xe5\x80\x80", b"\xe2\x80\x80"):
+        with pytest.raises(UnicodeDecodeError):
+            codec_3b.decode(bad, "strict")
+    assert codec_3b.decode(b"\xff\xe5\x80\x80", "replace") == ("\ufffd\ufffd", 4)
+    assert codec_3b.decode(b"A\xff\xe5\x80\x80B", "ignore") == ("AB", 6)
+    assert codec_3b.count_codes(b"A \xff\xe1\x80\x80") == (3, 1)
+
+    codec_enc = CMapCodec(
+        codespace_ranges=[(b"\x80\x00", b"\x80\xff")], cid_map={b"\x90\x00": 1}, base_encoding="ascii"
+    )
+    assert codec_enc.encode("A\u8005\u9000") == (b"A\x80\x05\x90\x00", 3)
+    with pytest.raises(UnicodeEncodeError):
+        codec_enc.encode("\U00010000", "strict")
+    assert codec_enc.encode("\U00010000", "ignore") == (b"", 1)
+    assert codec_enc.encode("\U00010000", "replace") == (b"?", 1)
+
+    codec_restricted = CMapCodec(codespace_ranges=[(b"\x80\x00", b"\x80\xff")], cid_map={b"\x01": 1})
+    assert codec_restricted.encode("\u8001\x01") == (b"\x80\x01\x01", 2)
+    assert codec_restricted.encode("Z\U00010000", "replace") == (b"??", 2)
+
+    def _bytes_handler(err: UnicodeError) -> tuple[bytes, int]:
+        assert isinstance(err, UnicodeEncodeError)
+        return (b"\x00\x00", err.end)
+
+    codecs.register_error("test_cmap_bytes_replace", _bytes_handler)
+    assert codec_restricted.encode("Z", "test_cmap_bytes_replace") == (b"\x00\x00", 1)
+
+    codec_utf8_narrow = CMapCodec(codespace_ranges=[(b"\x00", b"\x7f")], is_utf8=True)
+    assert codec_utf8_narrow.encode("A") == (b"A", 1)
+    assert codec_utf8_narrow.encode("é\ud800", "replace") == (b"??", 2)

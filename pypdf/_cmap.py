@@ -1,6 +1,8 @@
+import codecs
 import re
 from binascii import Error as BinasciiError
 from binascii import unhexlify
+from collections.abc import Sequence
 from functools import partial
 from hashlib import sha256
 from io import BytesIO
@@ -50,9 +52,234 @@ _predefined_cmap: dict[str, str] = {
 }
 
 
+_CMAP_SECTION_NAMES: tuple[str, ...] = (
+    "codespacerange", "cidchar", "cidrange", "notdefchar", "notdefrange", "bfchar", "bfrange"
+)
+_CMAP_SECTION_STARTS: dict[bytes, str] = {f"begin{name}".encode(): name for name in _CMAP_SECTION_NAMES}
+_CMAP_SECTION_ENDS: frozenset[bytes] = frozenset(f"end{name}".encode() for name in _CMAP_SECTION_NAMES)
+_CMAP_SECTION_KEYWORDS: tuple[bytes, ...] = (*_CMAP_SECTION_STARTS, *_CMAP_SECTION_ENDS)
+
+
+def _resolve_predefined_cmap_encoding(name: str) -> str | None:
+    if name in _predefined_cmap:
+        return _predefined_cmap[name]
+    if "-UCS2-" in name or "-UTF16-" in name:
+        return "utf-16-be"
+    if "-UTF8-" in name:
+        return "utf-8"
+    return None
+
+
+class CMapCodec(codecs.Codec):
+    """
+    Codec for PDF CMap streams with variable-length character codes.
+
+    Handles 1- to 4-byte character codes defined by codespace ranges and
+    explicit character, CID, or notdef mappings.
+    """
+
+    def __init__(
+        self,
+        codespace_ranges: Sequence[tuple[bytes, bytes]] = (),
+        bf_map: dict[bytes, str] | None = None,
+        cid_map: dict[bytes, int] | None = None,
+        cid_ranges: Sequence[tuple[bytes, bytes, int]] = (),
+        notdef_map: dict[bytes, int] | None = None,
+        notdef_ranges: Sequence[tuple[bytes, bytes, int]] = (),
+        *,
+        base_encoding: str | None = None,
+        is_utf8: bool = False,
+    ) -> None:
+        self.codespace_ranges: tuple[tuple[bytes, bytes], ...] = tuple(codespace_ranges)
+        self.bf_map: dict[bytes, str] = dict(bf_map) if bf_map else {}
+        self.cid_map: dict[bytes, int] = dict(cid_map) if cid_map else {}
+        self.cid_ranges: tuple[tuple[bytes, bytes, int], ...] = tuple(cid_ranges)
+        self.notdef_map: dict[bytes, int] = dict(notdef_map) if notdef_map else {}
+        self.notdef_ranges: tuple[tuple[bytes, bytes, int], ...] = tuple(notdef_ranges)
+        self.base_encoding: str | None = base_encoding
+        self.is_utf8: bool = is_utf8
+
+        ranges_by_len: dict[int, list[tuple[bytes, bytes]]] = {}
+        for lo, hi in self.codespace_ranges:
+            ranges_by_len.setdefault(len(lo), []).append((lo, hi))
+        self._ranges_by_len = {length: tuple(ranges) for length, ranges in ranges_by_len.items()}
+        self._code_lengths = tuple(sorted(self._ranges_by_len))
+        self._explicit_codes = frozenset((*self.bf_map, *self.cid_map, *self.notdef_map))
+        self._explicit_lengths = tuple(sorted({len(code) for code in self._explicit_codes}))
+        self._cid_ranges_by_len = self._index_ranges(self.cid_ranges)
+        self._notdef_ranges_by_len = self._index_ranges(self.notdef_ranges)
+        self._reverse_bf_map: dict[str, bytes] = {}
+        for code_bytes, text in self.bf_map.items():
+            self._reverse_bf_map.setdefault(text, code_bytes)
+
+    @staticmethod
+    def _index_ranges(
+        ranges: Sequence[tuple[bytes, bytes, int]],
+    ) -> dict[int, tuple[tuple[int, int, int], ...]]:
+        indexed: dict[int, list[tuple[int, int, int]]] = {}
+        for lo, hi, start_cid in ranges:
+            indexed.setdefault(len(lo), []).append(
+                (int.from_bytes(lo, "big"), int.from_bytes(hi, "big"), start_cid)
+            )
+        return {length: tuple(entries) for length, entries in indexed.items()}
+
+    def _base_codec(self) -> codecs.CodecInfo | None:
+        if not self._code_lengths and not self._explicit_lengths and self.base_encoding is not None:
+            return codecs.lookup(self.base_encoding)
+        return None
+
+    def lookup_cid(self, code: bytes) -> int | None:
+        """Map a character code byte sequence to its CID, or None if unmapped."""
+        if code in self.cid_map:
+            return self.cid_map[code]
+        code_len = len(code)
+        code_int = int.from_bytes(code, "big")
+        for lo, hi, start_cid in reversed(self._cid_ranges_by_len.get(code_len, ())):
+            if lo <= code_int <= hi:
+                return start_cid + (code_int - lo)
+        if code in self.notdef_map:
+            return self.notdef_map[code]
+        for lo, hi, notdef_cid in reversed(self._notdef_ranges_by_len.get(code_len, ())):
+            if lo <= code_int <= hi:
+                return notdef_cid
+        return None
+
+    def _in_codespace(self, token: bytes) -> bool:
+        ranges = self._ranges_by_len.get(len(token))
+        if not ranges:
+            return False
+        return any(all(lo[i] <= token[i] <= hi[i] for i in range(len(token))) for lo, hi in ranges)
+
+    def _match_code_length(self, data: bytes, pos: int) -> int | None:
+        remaining = len(data) - pos
+        for length in self._code_lengths:
+            if length > remaining:
+                break
+            if self._in_codespace(data[pos : pos + length]):
+                return length
+        for length in self._explicit_lengths:
+            if length <= remaining and data[pos : pos + length] in self._explicit_codes:
+                return length
+        return None
+
+    def _decode_code(self, token: bytes) -> str | None:
+        if token in self.bf_map:
+            return self.bf_map[token]
+        if self.is_utf8:
+            try:
+                return token.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+        if self.base_encoding is not None:
+            try:
+                return token.decode(self.base_encoding, "surrogatepass")
+            except UnicodeDecodeError:
+                pass
+        code_int = int.from_bytes(token, "big")
+        if code_int <= 0x10FFFF:
+            return chr(code_int)
+        cid = self.lookup_cid(token)
+        if cid is not None and 0 <= cid <= 0x10FFFF:
+            return chr(cid)
+        return None
+
+    def decode(self, input: bytes, errors: str = "strict") -> tuple[str, int]:
+        if (base := self._base_codec()) is not None:
+            return base.decode(input, errors)
+        output: list[str] = []
+        pos = 0
+        length_data = len(input)
+        while pos < length_data:
+            code_len = self._match_code_length(input, pos)
+            if code_len is not None:
+                decoded = self._decode_code(input[pos : pos + code_len])
+                if decoded is not None:
+                    output.append(decoded)
+                    pos += code_len
+                    continue
+                end, reason = pos + code_len, "unmappable character code"
+            else:
+                end, reason = pos + 1, "invalid character code"
+            replacement, pos = codecs.lookup_error(errors)(UnicodeDecodeError("cmap", input, pos, end, reason))
+            output.append(cast(str, replacement))
+        return "".join(output), length_data
+
+    def _encode_char(self, char: str) -> bytes | None:
+        if char in self._reverse_bf_map:
+            return self._reverse_bf_map[char]
+        if self.is_utf8:
+            try:
+                encoded = char.encode("utf-8")
+            except UnicodeEncodeError:
+                pass
+            else:
+                if self._in_codespace(encoded) or encoded in self._explicit_codes:
+                    return encoded
+        if self.base_encoding is not None:
+            try:
+                return char.encode(self.base_encoding, "surrogatepass")
+            except UnicodeEncodeError:
+                pass
+        code_int = ord(char)
+        for length in self._code_lengths:
+            if code_int < (1 << (8 * length)) and self._in_codespace(candidate := code_int.to_bytes(length, "big")):
+                return candidate
+        for length in self._explicit_lengths:
+            if (
+                code_int < (1 << (8 * length))
+                and (candidate := code_int.to_bytes(length, "big")) in self._explicit_codes
+            ):
+                return candidate
+        return None
+
+    def encode(self, input: str, errors: str = "strict") -> tuple[bytes, int]:
+        if (base := self._base_codec()) is not None:
+            return base.encode(input, errors)
+        output = bytearray()
+        pos = 0
+        length_input = len(input)
+        while pos < length_input:
+            if (encoded := self._encode_char(input[pos])) is not None:
+                output.extend(encoded)
+                pos += 1
+                continue
+            replacement, pos = codecs.lookup_error(errors)(
+                UnicodeEncodeError("cmap", input, pos, pos + 1, "character maps to <undefined>")
+            )
+            if isinstance(replacement, bytes):
+                output.extend(replacement)
+            else:
+                for rep_char in replacement:
+                    rep_bytes = self._encode_char(rep_char)
+                    output.extend(rep_bytes if rep_bytes is not None else rep_char.encode("ascii", "replace"))
+        return bytes(output), length_input
+
+    def count_codes(self, data: bytes) -> tuple[int, int]:
+        """Count character codes in *data* and single-byte code 32 (space) occurrences."""
+        if (base := self._base_codec()) is not None:
+            if base.name == "utf-16-be":
+                return len(data) // 2, 0
+            decoded = base.decode(data, "replace")[0]
+            return len(decoded), decoded.count(" ")
+        glyph_count = 0
+        space_count = 0
+        pos = 0
+        length_data = len(data)
+        while pos < length_data:
+            code_len = self._match_code_length(data, pos)
+            if code_len is None:
+                pos += 1
+                continue
+            glyph_count += 1
+            if code_len == 1 and data[pos] == 0x20:
+                space_count += 1
+            pos += code_len
+        return glyph_count, space_count
+
+
 def get_encoding(
     ft: DictionaryObject
-) -> tuple[str | dict[int, str], dict[Any, Any]]:
+) -> tuple[str | dict[int, str] | CMapCodec, dict[Any, Any]]:
     encoding = _parse_encoding(ft)
     map_dict, int_entry = _parse_to_unicode(ft)
 
@@ -70,13 +297,16 @@ def get_encoding(
 
 def _parse_encoding(
     ft: DictionaryObject
-) -> str | dict[int, str]:
+) -> str | dict[int, str] | CMapCodec:
     encoding: str | list[str] | dict[int, str] = []
     embedded_font_encoding: dict[int, str] = {}
 
     enc: PdfObject | None = None
     if "/Encoding" in ft:
-        enc = ft["/Encoding"]  # Returns one of NameObject, DictionaryObject, or NullObject
+        enc = ft["/Encoding"]  # Returns one of NameObject, DictionaryObject, StreamObject, or NullObject
+
+    if isinstance(enc, StreamObject):
+        return _parse_cmap_stream(enc)
 
     has_no_encoding = is_null_or_none(enc)
     has_no_base_encoding = isinstance(enc, DictionaryObject) and "/BaseEncoding" not in enc
@@ -213,25 +443,14 @@ def _parse_to_unicode(
     return map_dict, int_entry
 
 
-def prepare_cm(ft: DictionaryObject) -> bytes:
-    tu = ft["/ToUnicode"]
-    cm: bytes
-    if isinstance(tu, StreamObject):
-        cm = cast(DecodedStreamObject, ft["/ToUnicode"]).get_data()
-    else:  # if (tu is None) or cast(str, tu).startswith("/Identity"):
-        # the full range 0000-FFFF will be processed
-        cm = b"beginbfrange\n<0000> <0001> <0000>\nendbfrange"
-    if isinstance(cm, str):
-        cm = cm.encode()
+def _normalize_cmap_bytes(cm: bytes) -> bytes:
     # we need to prepare cm before due to missing return line in pdf printed
     # to pdf from word
+    cm = cm.strip()
+    for keyword in _CMAP_SECTION_KEYWORDS:
+        cm = cm.replace(keyword, b"\n" + keyword + b"\n")
     cm = (
-        cm.strip()
-        .replace(b"beginbfchar", b"\nbeginbfchar\n")
-        .replace(b"endbfchar", b"\nendbfchar\n")
-        .replace(b"beginbfrange", b"\nbeginbfrange\n")
-        .replace(b"endbfrange", b"\nendbfrange\n")
-        .replace(b"<<", b"\n{\n")  # text between << and >> not used but
+        cm.replace(b"<<", b"\n{\n")  # text between << and >> not used but
         .replace(b">>", b"\n}\n")  # some solution to find it back
     )
     ll = cm.split(b"<")
@@ -245,13 +464,223 @@ def prepare_cm(ft: DictionaryObject) -> bytes:
             else:
                 content = ll[i][:j].replace(b" ", b"")
             ll[i] = content + b" " + ll[i][j + 1 :]
-    cm = (
+    return (
         (b" ".join(ll))
         .replace(b"[", b" [ ")
         .replace(b"]", b" ]\n ")
         .replace(b"\r", b"\n")
     )
-    return cm
+
+
+def prepare_cm(ft: DictionaryObject) -> bytes:
+    tu = ft["/ToUnicode"]
+    cm: bytes
+    if isinstance(tu, StreamObject):
+        cm = cast(DecodedStreamObject, ft["/ToUnicode"]).get_data()
+    else:  # if (tu is None) or cast(str, tu).startswith("/Identity"):
+        # the full range 0000-FFFF will be processed
+        cm = b"beginbfrange\n<0000> <0001> <0000>\nendbfrange"
+    if isinstance(cm, str):
+        cm = cm.encode()
+    return _normalize_cmap_bytes(cm)
+
+
+def _parse_cmap_code(token: bytes) -> bytes:
+    _check_token_length(token, limit=MAX_CMAP_CODE_BYTES_LIMIT)
+    return unhexlify(token)
+
+
+def _decode_bf_destination(token: bytes) -> str:
+    if token == b".":
+        return ""
+    if token.startswith(b"/"):
+        glyph_name = token.decode("latin1")
+        return _glyph_name_to_unicode(glyph_name) or glyph_name
+    _check_token_length(token, limit=MAX_CMAP_STRING_BYTES_LIMIT)
+    return unhexlify(token).decode("charmap" if len(token) < 4 else "utf-16-be", "surrogatepass")
+
+
+def _parse_cmap_section_line(
+    section: str,
+    line: bytes,
+    codespace_ranges: list[tuple[bytes, bytes]],
+    bf_map: dict[bytes, str],
+    cid_map: dict[bytes, int],
+    cid_ranges: list[tuple[bytes, bytes, int]],
+    notdef_map: dict[bytes, int],
+    notdef_ranges: list[tuple[bytes, bytes, int]],
+    entry_count: int,
+) -> int:
+    tokens = line.split()
+    if section == "codespacerange":
+        for i in range(0, len(tokens) - 1, 2):
+            lo, hi = _parse_cmap_code(tokens[i]), _parse_cmap_code(tokens[i + 1])
+            if len(lo) != len(hi) or any(a > b for a, b in zip(lo, hi, strict=True)):
+                raise ValueError(f"Invalid codespace range: {tokens[i]!r} {tokens[i + 1]!r}")
+            entry_count += 1
+            _check_mapping_size(entry_count)
+            codespace_ranges.append((lo, hi))
+    elif section in ("cidchar", "notdefchar"):
+        target_map = cid_map if section == "cidchar" else notdef_map
+        for i in range(0, len(tokens) - 1, 2):
+            code_bytes, cid = _parse_cmap_code(tokens[i]), int(tokens[i + 1])
+            if cid < 0:
+                raise ValueError(f"Invalid {section} entry: {tokens[i]!r} {tokens[i + 1]!r}")
+            entry_count += 1
+            _check_mapping_size(entry_count)
+            target_map[code_bytes] = cid
+    elif section in ("cidrange", "notdefrange"):
+        target_ranges = cid_ranges if section == "cidrange" else notdef_ranges
+        for i in range(0, len(tokens) - 2, 3):
+            lo, hi, cid = _parse_cmap_code(tokens[i]), _parse_cmap_code(tokens[i + 1]), int(tokens[i + 2])
+            if len(lo) != len(hi) or cid < 0 or int.from_bytes(lo, "big") > int.from_bytes(hi, "big"):
+                raise ValueError(f"Invalid {section} entry: {tokens[i]!r} {tokens[i + 1]!r} {tokens[i + 2]!r}")
+            entry_count += 1
+            _check_mapping_size(entry_count)
+            target_ranges.append((lo, hi, cid))
+    else:  # bfchar
+        for i in range(0, len(tokens) - 1, 2):
+            src_bytes, mapped = _parse_cmap_code(tokens[i]), _decode_bf_destination(tokens[i + 1])
+            entry_count += 1
+            _check_mapping_size(entry_count)
+            bf_map[src_bytes] = mapped
+    return entry_count
+
+
+def _parse_cmap_bfrange_line(
+    line: bytes,
+    bf_map: dict[bytes, str],
+    multiline_rg: tuple[int, int, int] | None,
+    entry_count: int,
+) -> tuple[tuple[int, int, int] | None, int]:
+    _check_mapping_size(entry_count)
+    tokens = line.split(maxsplit=3 + max(MAPPING_DICTIONARY_SIZE_LIMIT - entry_count, 0) + 1)
+    closure_found = False
+
+    if multiline_rg is not None:
+        current, end_int, byte_len = multiline_rg
+        dest_tokens = tokens
+    else:
+        lo = _parse_cmap_code(tokens[0])
+        hi = _parse_cmap_code(tokens[1])
+        current, end_int, byte_len = int.from_bytes(lo, "big"), int.from_bytes(hi, "big"), len(lo)
+        if len(lo) != len(hi) or current > end_int:
+            raise ValueError(f"Invalid bfrange bounds: {tokens[0]!r} {tokens[1]!r}")
+        if tokens[2] != b"[":
+            _check_token_length(tokens[2], limit=MAX_CMAP_STRING_BYTES_LIMIT)
+            dst_int = int(tokens[2], 16)
+            if dst_int < 0:
+                raise ValueError(f"Negative bfrange destination: {tokens[2]!r}")
+            range_size = end_int - current + 1
+            _check_mapping_size(entry_count + range_size)
+            dst_len = max(2, (len(tokens[2]) + 1) // 2)
+            if dst_int + range_size - 1 >= (1 << (8 * dst_len)):
+                raise ValueError(f"bfrange destination overflow: {tokens[2]!r}")
+            for offset in range(range_size):
+                bf_map[(current + offset).to_bytes(byte_len, "big")] = (
+                    (dst_int + offset).to_bytes(dst_len, "big").decode("utf-16-be", "surrogatepass")
+                )
+            return None, entry_count + range_size
+        dest_tokens = tokens[3:]
+
+    for dst_tok in dest_tokens:
+        if dst_tok == b"]":
+            closure_found = True
+            break
+        if current <= end_int:
+            entry_count += 1
+            _check_mapping_size(entry_count)
+            bf_map[current.to_bytes(byte_len, "big")] = _decode_bf_destination(dst_tok)
+            current += 1
+    return (None if closure_found else (current, end_int, byte_len)), entry_count
+
+
+def _parse_cmap_stream(stream: StreamObject, *, _seen: set[int] | None = None) -> CMapCodec:
+    seen = set() if _seen is None else _seen
+    seen.add(id(stream))
+
+    codespace_ranges: list[tuple[bytes, bytes]] = []
+    bf_map: dict[bytes, str] = {}
+    cid_map: dict[bytes, int] = {}
+    cid_ranges: list[tuple[bytes, bytes, int]] = []
+    notdef_map: dict[bytes, int] = {}
+    notdef_ranges: list[tuple[bytes, bytes, int]] = []
+    base_encoding: str | None = None
+    is_utf8 = False
+
+    if "/UseCMap" in stream:
+        use_cmap_obj = stream["/UseCMap"]
+        if isinstance(use_cmap_obj, StreamObject) and id(use_cmap_obj) not in seen:
+            parent = _parse_cmap_stream(use_cmap_obj, _seen=seen)
+            codespace_ranges.extend(parent.codespace_ranges)
+            bf_map.update(parent.bf_map)
+            cid_map.update(parent.cid_map)
+            cid_ranges.extend(parent.cid_ranges)
+            notdef_map.update(parent.notdef_map)
+            notdef_ranges.extend(parent.notdef_ranges)
+            base_encoding, is_utf8 = parent.base_encoding, parent.is_utf8
+        elif isinstance(use_cmap_obj, str):
+            base_encoding = _resolve_predefined_cmap_encoding(use_cmap_obj)
+            is_utf8 = "-UTF8-" in use_cmap_obj
+
+    cmap_name = stream.get("/CMapName")
+    if isinstance(cmap_name, str) and "-UTF8-" in cmap_name:
+        is_utf8 = True
+
+    raw = stream.get_data()
+    cm = _normalize_cmap_bytes(raw.encode() if isinstance(raw, str) else raw)
+    entry_count = sum(
+        map(len, (codespace_ranges, bf_map, cid_map, cid_ranges, notdef_map, notdef_ranges))
+    )
+    section: str | None = None
+    multiline_rg: tuple[int, int, int] | None = None
+
+    for raw_line in cm.split(b"\n"):
+        line = raw_line.strip(b" \t")
+        if not line or line[0] == 37:  # 37 = %
+            continue
+        if line in _CMAP_SECTION_STARTS:
+            section = _CMAP_SECTION_STARTS[line]
+            continue
+        if line in _CMAP_SECTION_ENDS:
+            section, multiline_rg = None, None
+            continue
+        if section is None:
+            if b"usecmap" in line:
+                tokens = line.split()
+                idx = tokens.index(b"usecmap") if b"usecmap" in tokens else 0
+                if idx > 0 and tokens[idx - 1].startswith(b"/"):
+                    name = tokens[idx - 1].decode("latin1")
+                    if (resolved := _resolve_predefined_cmap_encoding(name)) is not None:
+                        base_encoding = resolved
+                    is_utf8 = is_utf8 or "-UTF8-" in name
+            elif b"/CMapName" in line and b"-UTF8-" in line:
+                is_utf8 = True
+            continue
+        try:
+            if section == "bfrange":
+                multiline_rg, entry_count = _parse_cmap_bfrange_line(line, bf_map, multiline_rg, entry_count)
+            else:
+                entry_count = _parse_cmap_section_line(
+                    section, line, codespace_ranges, bf_map, cid_map, cid_ranges, notdef_map, notdef_ranges, entry_count
+                )
+        except (ValueError, IndexError) as error:
+            logger_warning("Skipping broken CMap line %(line)r: %(error)s", source=__name__, line=line, error=error)
+
+    if not codespace_ranges and (cid_ranges or notdef_ranges):
+        range_lengths = sorted({len(lo) for lo, _, _ in (*cid_ranges, *notdef_ranges)})
+        codespace_ranges = [(b"\x00" * n, b"\xff" * n) for n in range_lengths]
+
+    return CMapCodec(
+        codespace_ranges=codespace_ranges,
+        bf_map=bf_map,
+        cid_map=cid_map,
+        cid_ranges=cid_ranges,
+        notdef_map=notdef_map,
+        notdef_ranges=notdef_ranges,
+        base_encoding=base_encoding,
+        is_utf8=is_utf8,
+    )
 
 
 def process_cm_line(
