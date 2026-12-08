@@ -5802,3 +5802,52 @@ def test_merge_page__annotations_maximum_per_page() -> None:
         match=r"^Maximum annotations per page exceeded: 15 > 5\.$",
     ):
         left_page.merge_page(right.pages[0])
+
+
+@pytest.mark.parametrize(
+    ("method_name", "extra_parameters"),
+    [
+        pytest.param("append", (), id="append"),
+        pytest.param("merge", (None, ), id="merge")
+    ]
+)
+def test_get_filtered_outline__outline_maximum_entries(method_name: str, extra_parameters: tuple[Any]) -> None:
+    source = PdfWriter()
+    source.add_blank_page(72, 72)
+    for i in range(20):
+        source.add_outline_item(title=f"o{i}", page_number=0)
+    buffer = BytesIO()
+    source.write(buffer)
+    reader = PdfReader(BytesIO(buffer.getvalue()))
+
+    writer = PdfWriter()
+    method = getattr(writer, method_name)
+    with apply_configuration(outline_maximum_entries=5), pytest.raises(
+            LimitReachedError, match=r"^Maximum outline entry limit reached: 6 > 5\.$",
+    ):
+        method(*extra_parameters, fileobj=reader)
+
+
+@pytest.mark.parametrize(
+    ("method_name", "extra_parameters"),
+    [
+        pytest.param("append", (), id="append"),
+        pytest.param("merge", (None, ), id="merge")
+    ]
+)
+def test_get_filtered_outline__outline_maximum_depth(method_name: str, extra_parameters: tuple[Any]) -> None:
+    source = PdfWriter()
+    source.add_blank_page(72, 72)
+    root = source.add_outline_item(title="root", page_number=0)
+    mid = source.add_outline_item(title="mid", page_number=0, parent=root)
+    source.add_outline_item(title="deep", page_number=0, parent=mid)
+    buffer = BytesIO()
+    source.write(buffer)
+    reader = PdfReader(BytesIO(buffer.getvalue()))
+
+    writer = PdfWriter()
+    method = getattr(writer, method_name)
+    with apply_configuration(outline_maximum_depth=1), pytest.raises(
+            LimitReachedError, match=r"^Maximum outline depth reached: 2 > 1\.$",
+    ):
+        method(*extra_parameters, fileobj=reader)
