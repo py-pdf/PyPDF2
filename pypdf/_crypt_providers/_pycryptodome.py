@@ -87,8 +87,10 @@ class CryptAES(CryptBase):
                 logger_warning("Ignoring padding error: %(exception)s", source=__name__, exception=exception)
                 return padded_data[:-padding_length]
             logger_warning(
-                "Ignoring padding error and keeping the data unchanged, "
-                "as %(padding_length)d is not a valid padding length: %(exception)s",
+                (
+                    "Ignoring padding error and keeping the data unchanged, "
+                    "as %(padding_length)d is not a valid padding length: %(exception)s"
+                ),
                 source=__name__,
                 padding_length=padding_length,
                 exception=exception,
