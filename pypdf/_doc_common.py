@@ -510,6 +510,14 @@ class PdfDocCommon(ABC):
 
         configuration = get_configuration()
         entry_count = 0
+
+        def check_entry_count() -> None:
+            if entry_count > configuration.named_destinations_maximum_entries:
+                raise LimitReachedError(
+                    f"Maximum named destination entry limit exceeded: "
+                    f"{entry_count} > {configuration.named_destinations_maximum_entries}."
+                )
+
         for node, depth in _iter_name_tree(
             tree, on_revisit=partial(logger_warning, "Detected cycle in destination tree.", source=__name__)
         ):
@@ -521,11 +529,7 @@ class PdfDocCommon(ABC):
                     f"{depth} > {configuration.named_destinations_maximum_depth}."
                 )
             entry_count += 1
-            if entry_count > configuration.named_destinations_maximum_entries:
-                raise LimitReachedError(
-                    f"Maximum named destination entry limit exceeded: "
-                    f"{entry_count} > {configuration.named_destinations_maximum_entries}."
-                )
+            check_entry_count()
             if not isinstance(node, DictionaryObject):
                 logger_warning("Destination tree kid is not a dictionary: %(kid)s", source=__name__, kid=node)
                 continue
@@ -542,10 +546,14 @@ class PdfDocCommon(ABC):
                         "Destination tree names are not an array: %(names)s", source=__name__, names=names
                     )
                 else:
-                    self._add_named_destinations_from_names(names, named_destinations)
+                    entry_count += len(names) // 2  # Name value pairs in names array.
+                    check_entry_count()
+                    self._add_named_destinations_from_names(names=names, named_destinations=named_destinations)
             else:
                 # /Dests in the document catalog (PDF 1.1) maps names to destinations directly.
-                self._add_named_destinations_from_dictionary(node, named_destinations)
+                entry_count += len(node)  # Key value pairs in dictionary.
+                check_entry_count()
+                self._add_named_destinations_from_dictionary(tree=node, named_destinations=named_destinations)
         return named_destinations
 
     def _get_named_destinations_tree(self) -> DictionaryObject | None:

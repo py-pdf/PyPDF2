@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Version 7.3.1, 2026-12-08
+
+### Security (SEC)
+- Limit CMap work for /ToUnicode early (#4613)
+- Add missing named destinations limits (#4612)
+- Limit outline work in writer (#4610)
+
+[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.3.0...7.3.1)
+
 ## Version 7.3.0, 2026-12-06
 
 ### Deprecations (DEP)

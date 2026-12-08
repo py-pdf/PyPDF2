@@ -14,7 +14,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from pypdf import PdfReader, PdfWriter
-from pypdf._cmap import CMapCodec, _parse_to_unicode
+from pypdf._cmap import _parse_to_unicode
 from pypdf.errors import LimitReachedError, PdfReadError
 from pypdf.generic import (
     ArrayObject,
@@ -561,8 +561,7 @@ def test__create_widths_list_and_unicode_stream() -> None:
     font = Font.from_core_font_name("Helvetica")
     # Make sure that we have some encoding difference so that we will include a
     # ToUnicode CMap in a font resource.
-    font_encoding = cast(dict[int, str], font.encoding)
-    font_encoding[255] = font_encoding[0]
+    cast(dict[int, str], font.encoding)[255] = font.encoding[0]
     # Assert that the ToUnicode CMap can be parsed and reflects the original encoding.
     map_dict, _ = _parse_to_unicode(font.as_font_resource())
     assert all(
@@ -756,21 +755,9 @@ def test_simple_font_space_char_with_tounicode_cmap() -> None:
         ),
         pytest.param("utf-16-be", b"\x4e\x2d\x41", "中�", id="odd-byte-count"),
         pytest.param("cp932", b"\x82\xa0 A", "あ A", id="mixed-single-and-two-byte-codes"),
-        pytest.param(
-            CMapCodec([(b"\x00\x00", b"\xff\xff")]),
-            b"\x00\x41\x00\x42",
-            "AB",
-            id="embedded-cmap-two-byte-codes",
-        ),
-        pytest.param(
-            CMapCodec([(b"\x00\x00", b"\xff\xff")]),
-            b"\x00\x41\x42",
-            "A\ufffd",
-            id="embedded-cmap-odd-byte-count",
-        ),
     ],
 )
-def test_font_decode(encoding: str | dict[int, str] | CMapCodec, data: bytes, expected: str) -> None:
+def test_font_decode(encoding: str | dict[int, str], data: bytes, expected: str) -> None:
     """
     A shown string is split into character codes.
 
@@ -802,17 +789,10 @@ def test_font_decode(encoding: str | dict[int, str] | CMapCodec, data: bytes, ex
         pytest.param(
             "utf-16-be", {"\x01": "fi"}, "\x01\x02", ["fi", "\x02"], id="two-byte-codes-with-and-without-map-entry"
         ),
-        pytest.param(
-            CMapCodec([(b"\x00\x00", b"\xff\xff")]),
-            {"\x01": "H"},
-            "\x01\x02",
-            ["H", "\x02"],
-            id="embedded-cmap-with-and-without-map-entry",
-        ),
     ],
 )
 def test_font_get_unicode_characters(
-    encoding: str | dict[int, str] | CMapCodec, character_map: dict[str, str], codes: str, expected: list[str]
+    encoding: str | dict[int, str], character_map: dict[str, str], codes: str, expected: list[str]
 ) -> None:
     """
     A character code gets its text from /ToUnicode, else from the encoding.

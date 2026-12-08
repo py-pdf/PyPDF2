@@ -63,6 +63,7 @@ from ._utils import (
     StrByteType,
     StreamType,
     _get_max_pdf_version_header,
+    _TraversalState,
     deprecate_positional_arguments,
     deprecate_with_replacement,
     deprecation_with_replacement,
@@ -3498,6 +3499,8 @@ class PdfWriter(PdfDocCommon):
         pages: dict[tuple[int, int], PageObject],
         reader: PdfReader,
         visited: set[int] | None = None,
+        depth: int = 0,
+        traversal_state: _TraversalState | None = None,
     ) -> list[Destination]:
         """
         Extract outline item entries that are part of the specified page set.
@@ -3508,6 +3511,9 @@ class PdfWriter(PdfDocCommon):
         """
         if visited is None:
             visited = set()
+        if traversal_state is None:
+            traversal_state = _TraversalState()
+
         new_outline: list[Destination] = []
         if node is None:
             return new_outline
@@ -3517,6 +3523,11 @@ class PdfWriter(PdfDocCommon):
         if not isinstance(node, DictionaryObject):
             logger_warning("Outline node is not a dictionary: %(node)s", source=__name__, node=node)
             return new_outline
+
+        configuration = get_configuration()
+        configuration = get_configuration()
+        if depth > configuration.outline_maximum_depth:
+            raise LimitReachedError(f"Maximum outline depth reached: {depth} > {configuration.outline_maximum_depth}.")
 
         if node.get("/Type", "") == "/Outlines" or "/Title" not in node:
             node_id = id(node)
@@ -3528,7 +3539,10 @@ class PdfWriter(PdfDocCommon):
             node = node.get("/First", None)
             if node is not None:
                 node = node.get_object()
-                new_outline += self._get_filtered_outline(node=node, pages=pages, reader=reader, visited=visited)
+                new_outline += self._get_filtered_outline(
+                    node=node, pages=pages, reader=reader,
+                    visited=visited, depth=depth + 1, traversal_state=traversal_state,
+                )
         else:
             cloned_page: IndirectObject | NullObject | None
             while True:
@@ -3542,6 +3556,13 @@ class PdfWriter(PdfDocCommon):
                     break
                 visited.add(node_id)
 
+                traversal_state.entry_count += 1
+                if traversal_state.entry_count > configuration.outline_maximum_entries:
+                    raise LimitReachedError(
+                        f"Maximum outline entry limit reached: "
+                        f"{traversal_state.entry_count} > {configuration.outline_maximum_entries}."
+                    )
+
                 destination = cast("Destination", reader._build_outline_item(node))
                 cloned_page = self._get_cloned_page(cast("PageObject", destination["/Page"]), pages, reader)
                 if cloned_page is None:
@@ -3549,7 +3570,8 @@ class PdfWriter(PdfDocCommon):
                 destination[NameObject("/Page")] = cloned_page
                 if "/First" in node:
                     destination._filtered_children = self._get_filtered_outline(
-                        node=node["/First"], pages=pages, reader=reader, visited=visited
+                        node=node["/First"], pages=pages, reader=reader,
+                        visited=visited, depth=depth + 1, traversal_state=traversal_state,
                     )
                 else:
                     destination._filtered_children = []

@@ -10,7 +10,6 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
-from .._cmap import CMapCodec
 from .._utils import RTL_CHARACTER_RANGES, is_char_neutral, is_char_rtl
 from ..generic import ContentStream, DictionaryObject, TextStringObject
 from ..generic._font import Font
@@ -229,8 +228,6 @@ def _count_codes(operand: str | bytes, text: str, font: Font) -> tuple[int, int]
         operand = operand.get_original_bytes()
     if isinstance(font.encoding, dict):  # Simple font, one byte per code.
         return len(operand), operand.count(b" ")
-    if isinstance(font.encoding, CMapCodec):
-        return font.encoding.count_codes(operand)
     if codecs.lookup(font.encoding).name == "utf-16-be":
         # Two bytes per code. Counting the decoded characters instead would
         # merge two codes forming a surrogate pair into one character.
