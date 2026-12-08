@@ -10,8 +10,10 @@ from pypdf._cmap import (
     __parse_bfrange__decode,
     _check_token_length,
     _derive_encoding_from_cff_type1_font_file,
+    _parse_embedded_cmap,
     _parse_encoding,
     _parse_encoding_from_embedded_font,
+    _prepare_cmap_bytes,
     get_encoding,
     parse_bfchar,
     parse_bfrange,
@@ -1279,3 +1281,143 @@ def test_prepare_cm__rejects_oversized_structure_before_expand() -> None:
             LimitReachedError, match=r"^Maximum /ToUnicode preparation limit reached: 85 > 84\.$",
     ):
         prepare_cm(font)
+
+
+def test_prepare_cm__uses_the_shared_normalization() -> None:
+    """prepare_cm() normalizes /ToUnicode data with the shared CMap normalizer."""
+    data = b"begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\nendcmap"
+    to_unicode = DecodedStreamObject()
+    to_unicode.set_data(data)
+    font = DictionaryObject({NameObject("/ToUnicode"): to_unicode})
+
+    assert prepare_cm(font) == _prepare_cmap_bytes(data)
+
+
+def test_parse_embedded_cmap__bfchar() -> None:
+    """
+    Characters declared in a bfchar section are mapped to their destinations.
+
+    ISO 32000-2:2020, 9.7.5.2 "CMap mapping": a bfchar section maps single
+    character codes; here <01> maps to U+0041 and <02> to U+0042.
+    """
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n<01> <0041>\n<02> <0042>\nendbfchar"
+    )
+
+    assert _parse_embedded_cmap(stream) == {
+        "codespacerange": {b"\x00\x00": b"\xff\xff"},
+        "mappings": {"\x01": "A", "\x02": "B"},
+    }
+
+
+def test_parse_embedded_cmap__bfrange() -> None:
+    """
+    Ranges declared in a bfrange section are expanded into single mappings.
+
+    ISO 32000-2:2020, 9.7.5.2 "CMap mapping" allows the destinations of a range
+    to be given either as an array or as a start value, which is incremented for
+    every code of the range.
+    """
+    stream = DecodedStreamObject()
+    stream.set_data(b"2 beginbfrange\n<0000> <0001> [<0041> <0042>]\n<0010> <0011> <0061>\nendbfrange")
+
+    assert _parse_embedded_cmap(stream)["mappings"] == {
+        "\x00": "A",
+        "\x01": "B",
+        "\x10": "a",
+        "\x11": "b",
+    }
+
+
+def test_parse_embedded_cmap__comments_and_whitespace() -> None:
+    """
+    Comments and irregular whitespace are tolerated, as in /ToUnicode CMaps.
+
+    ISO 32000-2:2020, 7.2.4 "Comments": everything from a percent sign to the
+    end of the line is a comment, so it must not take part in the parsing.
+    """
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"% a comment line\n"
+        b"begincmap\n"
+        b"1 begincodespacerange\n"
+        b"<0000>   <007F>   % low..high\n"
+        b"endcodespacerange\n"
+        b"1 beginbfchar\n"
+        b"<41>\t<0061>\n"
+        b"endbfchar\n"
+    )
+
+    assert _parse_embedded_cmap(stream) == {
+        "codespacerange": {b"\x00\x00": b"\x00\x7f"},
+        "mappings": {"A": "a"},
+    }
+
+
+def test_parse_embedded_cmap__without_newlines() -> None:
+    """A CMap without line breaks is normalized before parsing, as prepare_cm() does."""
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <03> <0043> endbfchar endcmap"
+    )
+
+    assert _parse_embedded_cmap(stream) == {
+        "codespacerange": {b"\x00\x00": b"\xff\xff"},
+        "mappings": {"\x03": "C"},
+    }
+
+
+def test_parse_embedded_cmap__stream_with_str_data() -> None:
+    """A CMap whose stream data is a str is parsed like one holding bytes."""
+    stream = DecodedStreamObject()
+    stream.set_data("1 beginbfchar\n<03> <0043>\nendbfchar")
+
+    assert _parse_embedded_cmap(stream)["mappings"] == {"\x03": "C"}
+
+
+def test_parse_embedded_cmap__follows_use_cmap() -> None:
+    """
+    A /UseCMap stream is parsed first and the current stream overrides it.
+
+    ISO 32000-2:2020, 9.7.5.3 "UseCMap": the referenced CMap provides entries
+    that the current CMap may override or supplement.
+    """
+    parent = DecodedStreamObject()
+    parent.set_data(b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfchar\n<01> <0041>\nendbfchar")
+    child = DecodedStreamObject()
+    child.set_data(
+        b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n<01> <0061>\n<02> <0042>\nendbfchar"
+    )
+    child[NameObject("/UseCMap")] = parent
+
+    parsed = _parse_embedded_cmap(child)
+
+    assert parsed["mappings"] == {"\x01": "a", "\x02": "B"}
+    assert parsed["codespacerange"] == {b"\x00": b"\xff", b"\x00\x00": b"\xff\xff"}
+
+
+def test_parse_embedded_cmap__resolves_indirect_use_cmap() -> None:
+    """/UseCMap may be an indirect reference to the parent CMap stream."""
+    parent = DecodedStreamObject()
+    parent.set_data(b"1 beginbfchar\n<01> <0041>\nendbfchar")
+
+    pdf = mock.MagicMock()
+    pdf.get_object.return_value = parent
+
+    child = DecodedStreamObject()
+    child.set_data(b"1 beginbfchar\n<02> <0042>\nendbfchar")
+    child[NameObject("/UseCMap")] = IndirectObject(42, 0, pdf)
+    assert _parse_embedded_cmap(child)["mappings"] == {"\x01": "A", "\x02": "B"}
+
+
+def test_parse_embedded_cmap__stops_at_use_cmap_cycle() -> None:
+    """A cyclic /UseCMap chain does not loop forever."""
+    first = DecodedStreamObject()
+    first.set_data(b"1 beginbfchar\n<01> <0041>\nendbfchar")
+    second = DecodedStreamObject()
+    second.set_data(b"1 beginbfchar\n<02> <0042>\nendbfchar")
+    first[NameObject("/UseCMap")] = second
+    second[NameObject("/UseCMap")] = first
+
+    assert _parse_embedded_cmap(first)["mappings"] == {"\x01": "A", "\x02": "B"}

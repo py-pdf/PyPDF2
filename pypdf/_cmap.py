@@ -13,6 +13,7 @@ from .generic import (
     ArrayObject,
     DecodedStreamObject,
     DictionaryObject,
+    IndirectObject,
     PdfObject,
     StreamObject,
     is_null_or_none,
@@ -213,17 +214,20 @@ def _parse_to_unicode(
     return map_dict, int_entry
 
 
-def prepare_cm(ft: DictionaryObject) -> bytes:
-    tu = ft["/ToUnicode"]
-    cm: bytes
-    if isinstance(tu, StreamObject):
-        cm = cast(DecodedStreamObject, ft["/ToUnicode"]).get_data()
-    else:  # if (tu is None) or cast(str, tu).startswith("/Identity"):
-        # the full range 0000-FFFF will be processed
-        cm = b"beginbfrange\n<0000> <0001> <0000>\nendbfrange"
-    if isinstance(cm, str):
-        cm = cm.encode()
+def _prepare_cmap_bytes(cm: bytes) -> bytes:
+    """
+    Normalize the raw data of a CMap for line based parsing.
 
+    /ToUnicode CMaps and embedded CMap streams share the same syntax (ISO
+    32000-2:2020, 9.7.5.2), so both are prepared in the same way before they
+    reach their respective parser.
+
+    Args:
+        cm: The raw, decoded data of the CMap stream.
+
+    Returns:
+        The normalized data, with one mapping instruction per line.
+    """
     # Estimate the required amount of structural items to decide whether
     # the actual splitting makes sense.
     structural_items = (
@@ -267,13 +271,131 @@ def prepare_cm(ft: DictionaryObject) -> bytes:
             else:
                 content = ll[i][:j].replace(b" ", b"")
             ll[i] = content + b" " + ll[i][j + 1 :]
-    cm = (
+    return (
         (b" ".join(ll))
         .replace(b"[", b" [ ")
         .replace(b"]", b" ]\n ")
         .replace(b"\r", b"\n")
     )
-    return cm
+
+
+def prepare_cm(ft: DictionaryObject) -> bytes:
+    tu = ft["/ToUnicode"]
+    cm: bytes
+    if isinstance(tu, StreamObject):
+        cm = cast(DecodedStreamObject, ft["/ToUnicode"]).get_data()
+    else:  # if (tu is None) or cast(str, tu).startswith("/Identity"):
+        # the full range 0000-FFFF will be processed
+        cm = b"beginbfrange\n<0000> <0001> <0000>\nendbfrange"
+    if isinstance(cm, str):
+        cm = cm.encode()
+    return _prepare_cmap_bytes(cm)
+
+
+_CMAP_CODESPACE_SECTION_START = b"begincodespacerange"
+_CMAP_CODESPACE_SECTION_END = b"endcodespacerange"
+
+
+def _parse_codespace_range_line(line: bytes, codespace_ranges: dict[bytes, bytes]) -> None:
+    """Store the code ranges declared on one begincodespacerange line."""
+    tokens = line.split(b"%", 1)[0].split()
+    for index in range(0, len(tokens) - 1, 2):
+        try:
+            _check_token_length(tokens[index], limit=MAX_CMAP_CODE_BYTES_LIMIT)
+            _check_token_length(tokens[index + 1], limit=MAX_CMAP_CODE_BYTES_LIMIT)
+            low = unhexlify(tokens[index])
+            high = unhexlify(tokens[index + 1])
+        except ValueError as error:
+            logger_warning(
+                "Skipping broken codespace range %(line)r: %(error)s", source=__name__, line=line, error=error
+            )
+            continue
+        if len(low) != len(high) or low > high:
+            logger_warning("Skipping invalid codespace range %(line)r.", source=__name__, line=line)
+            continue
+        codespace_ranges[low] = high
+
+
+def _parse_embedded_cmap(stream: StreamObject) -> dict[str, dict[Any, Any]]:
+    """
+    Parse an embedded CMap stream into its codespace ranges and mappings.
+
+    Embedded CMaps use the syntax of /ToUnicode CMaps (ISO 32000-2:2020,
+    9.7.5.2). They are therefore normalized and parsed with the same helpers,
+    which keeps a single implementation of the bfchar/bfrange grammar.
+
+    A /UseCMap entry that points to another CMap stream is followed, so that
+    the mappings inherited from the parent are included. A stream overrides
+    the entries it inherits.
+
+    Args:
+        stream: The CMap stream, for example the /Encoding of a Type 0 font.
+
+    Returns:
+        A dictionary with the following entries:
+
+        * "codespacerange": Maps the lower bound of each declared range to its
+          upper bound. Both bounds are bytes of the same length.
+        * "mappings": Maps character codes to their destinations, as built by
+          parse_bfchar and parse_bfrange.
+    """
+    codespace_ranges: dict[Any, Any] = {}
+    map_dict: dict[Any, Any] = {}
+
+    # Follow /UseCMap iteratively. Parent CMaps are applied first so that the
+    # child overrides them, and the seen set makes cyclic references finite.
+    chain: list[StreamObject] = []
+    seen: set[int] = set()
+    current: StreamObject | None = stream
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        use_cmap = current.get("/UseCMap")
+        if isinstance(use_cmap, IndirectObject):
+            use_cmap = use_cmap.get_object()
+        current = use_cmap if isinstance(use_cmap, StreamObject) else None
+
+    for cmap_stream in reversed(chain):
+        cm = cmap_stream.get_data()
+        if isinstance(cm, str):
+            cm = cm.encode()
+        process_rg: bool = False
+        process_char: bool = False
+        multiline_rg: tuple[int, int] | None = None
+        int_entry: list[int] = []
+        in_codespace_section = False
+        for line in _prepare_cmap_bytes(cm).split(b"\n"):
+            line = line.strip(b" \t")
+            if not line or line[0] == 37:  # 37 = %
+                continue
+            start_index = line.find(_CMAP_CODESPACE_SECTION_START)
+            if start_index >= 0:
+                # The begincodespacerange keyword may share its line with the
+                # ranges it introduces, so only the remainder is inspected.
+                in_codespace_section = True
+                line = line[start_index + len(_CMAP_CODESPACE_SECTION_START) :].strip(b" \t")
+            if in_codespace_section:
+                end_index = line.find(_CMAP_CODESPACE_SECTION_END)
+                if end_index < 0:
+                    _parse_codespace_range_line(line, codespace_ranges)
+                    continue
+                _parse_codespace_range_line(line[:end_index], codespace_ranges)
+                in_codespace_section = False
+                line = line[end_index + len(_CMAP_CODESPACE_SECTION_END) :].strip(b" \t")
+                if not line:
+                    continue
+            process_rg, process_char, multiline_rg = process_cm_line(
+                line,
+                process_rg,
+                process_char,
+                multiline_rg,
+                map_dict,
+                int_entry,
+            )
+
+    map_dict.pop(-1, None)  # Don't pass the -1 key, we only used it to temporarily store encoding length
+
+    return {"codespacerange": codespace_ranges, "mappings": map_dict}
 
 
 def process_cm_line(
