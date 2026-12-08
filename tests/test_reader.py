@@ -871,6 +871,56 @@ def test_circular_xref_prev_reference(caplog):
     assert "Circular xref chain detected" in caplog.text
 
 
+def _pdf_with_trailer_entries(entries: bytes) -> bytes:
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>",
+    ]
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref_offset = len(pdf)
+    pdf += b"xref\n0 4\n0000000000 65535 f \n"
+    pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    pdf += b"trailer\n<< /Size 4 /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n" % (entries, xref_offset)
+    return pdf
+
+
+@pytest.mark.parametrize(
+    ("entries", "key"),
+    [
+        (b"/Prev 999 0 R", "/Prev"),
+        (b"/Prev 2 0 R", "/Prev"),
+        (b"/Prev /Name", "/Prev"),
+        (b"/XRefStm 999 0 R", "/XRefStm"),
+    ],
+)
+def test_trailer_offset_not_an_integer(entries, key, caplog):
+    """A trailer /Prev or /XRefStm that is not an integer is ignored, not resolved."""
+    pdf_data = _pdf_with_trailer_entries(entries)
+
+    reader = PdfReader(BytesIO(pdf_data))
+    assert len(reader.pages) == 1
+    assert f"{key} in the trailer is not an integer" in caplog.text
+
+    with pytest.raises(PdfReadError, match=f"^{key} in the trailer is not an integer"):
+        PdfReader(BytesIO(pdf_data), strict=True)
+
+
+def test_xref_stream_prev_not_an_integer(caplog):
+    """A /Prev in a cross-reference stream that is not an integer is ignored."""
+    encoded = FlateDecode.encode(b"\x02\x02")
+    pdf_data = _generate_pdf15_xref_stream_pdf_file(size=22, encoded=encoded, index="[20 2]")
+    pdf_data = pdf_data.replace(b"/Root 1 0 R ", b"/Root 1 0 R /Prev 999 0 R ")
+
+    reader = PdfReader(BytesIO(pdf_data))
+    assert list(reader.xref_objStm) == [20, 21]
+    assert "/Prev in the trailer is not an integer" in caplog.text
+
+
 def test_cyclic_pages_tree():
     """Circular /Pages reference (multi-hop cycle) must raise PdfReadError, not recurse infinitely (#3847)."""
     # Page tree: root /Pages (obj 2) -> /Pages obj 3 -> /Pages obj 4 -> /Pages obj 5 -> obj 3 (cycle)
