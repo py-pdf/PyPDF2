@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796725530597,
+  "lastUpdate": 1796725631814,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -186325,6 +186325,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.052744772767440815",
             "extra": "mean: 655.9069625999882 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "stefan6419846",
+            "username": "stefan6419846"
+          },
+          "committer": {
+            "email": "96178532+stefan6419846@users.noreply.github.com",
+            "name": "stefan6419846",
+            "username": "stefan6419846"
+          },
+          "distinct": true,
+          "id": "bacdedfed0816feefba26955263afafe5dd94755",
+          "message": "REL: 7.3.1\n\n## What's new\n\n### Security (SEC)\n- Limit CMap work for /ToUnicode early (#4613) by @stefan6419846\n- Add missing named destinations limits (#4612) by @stefan6419846\n- Limit outline work in writer (#4610) by @stefan6419846\n\n[Full Changelog](https://github.com/py-pdf/pypdf/compare/7.3.0...7.3.1)",
+          "timestamp": "2026-12-08T11:16:22+01:00",
+          "tree_id": "11e1ec0c76cf2e76bdedaa965897b2b6e00ce917",
+          "url": "https://github.com/py-pdf/pypdf/commit/bacdedfed0816feefba26955263afafe5dd94755"
+        },
+        "date": 1796725618041,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 51.65412148183813,
+            "unit": "iter/sec",
+            "range": "stddev: 0.009902711558355853",
+            "extra": "mean: 19.359539399999385 msec\nrounds: 55"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 39.178585818188736,
+            "unit": "iter/sec",
+            "range": "stddev: 0.009374340288613876",
+            "extra": "mean: 25.524147416667294 msec\nrounds: 36"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.553573124163322,
+            "unit": "iter/sec",
+            "range": "stddev: 0.01588742138629485",
+            "extra": "mean: 643.6774584000034 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 42.421610107356585,
+            "unit": "iter/sec",
+            "range": "stddev: 0.015093000393429512",
+            "extra": "mean: 23.572891209675795 msec\nrounds: 62"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.29937571309483607,
+            "unit": "iter/sec",
+            "range": "stddev: 0.020916427916157738",
+            "extra": "mean: 3.3402843192000033 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.527468636200851,
+            "unit": "iter/sec",
+            "range": "stddev: 0.053608121429513454",
+            "extra": "mean: 654.6779268000023 msec\nrounds: 5"
           }
         ]
       }
