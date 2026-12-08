@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796740070852,
+  "lastUpdate": 1796740148138,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -186457,6 +186457,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.053608121429513454",
             "extra": "mean: 654.6779268000023 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metsw24@gmail.com",
+            "name": "metsw24-max",
+            "username": "metsw24-max"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fa6c6b8fc6b5b091806a1160f1cdd5643a4ec9b4",
+          "message": "BUG: Apply /Predictor when decoding /LZWDecode streams (#4307)\n\nCo-authored-by: Stefan <96178532+stefan6419846@users.noreply.github.com>",
+          "timestamp": "2026-12-08T15:25:35+01:00",
+          "tree_id": "275b7429a56ed6b2907fc4870ae5906cdcf021c6",
+          "url": "https://github.com/py-pdf/pypdf/commit/fa6c6b8fc6b5b091806a1160f1cdd5643a4ec9b4"
+        },
+        "date": 1796740137201,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 66.1408868732085,
+            "unit": "iter/sec",
+            "range": "stddev: 0.010053975627231933",
+            "extra": "mean: 15.11924087012911 msec\nrounds: 77"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 49.117438403988324,
+            "unit": "iter/sec",
+            "range": "stddev: 0.007569370928419539",
+            "extra": "mean: 20.35936792499342 msec\nrounds: 40"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.8529035557925964,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02098104180621181",
+            "extra": "mean: 539.6934971999883 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 53.35297899960032,
+            "unit": "iter/sec",
+            "range": "stddev: 0.01669641579986642",
+            "extra": "mean: 18.743095863634743 msec\nrounds: 88"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.33476524793873197,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0696493511567135",
+            "extra": "mean: 2.987167892000002 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.8251462344122114,
+            "unit": "iter/sec",
+            "range": "stddev: 0.030913925780960694",
+            "extra": "mean: 547.9013030000033 msec\nrounds: 5"
           }
         ]
       }
