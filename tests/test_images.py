@@ -388,7 +388,7 @@ def test_separation_1byte_to_rgb_inverted():
     obj = reader.pages[0].images[0].indirect_reference.get_object()
     obj.set_data(obj.get_data() + b"\x00")
     with pytest.raises(ValueError, match=r"^not enough image data$"):
-        reader.pages[0].images[0]
+        reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -842,7 +842,8 @@ def test_jbig2decode__memory_limit():
         reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
         page = reader.pages[0]
         with pytest.raises(expected_exception=LimitReachedError, match=rf"({'|'.join(error_messages)})"):
-            _ = next(iter(page.images))
+            image = next(iter(page.images))
+            _ = image.image
 
 
 @pytest.mark.enable_socket

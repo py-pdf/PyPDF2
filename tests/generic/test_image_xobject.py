@@ -106,7 +106,7 @@ def test_get_imagemode_recursion_depth() -> None:
         PdfReadError,
         match=r"Color spaces nested too deeply\. If required, consider increasing MAX_IMAGE_MODE_NESTING_DEPTH\.",
     ):
-        reader.pages[0].images[0]
+        reader.pages[0].images[0].image
 
 
 def test_handle_flate__image_mode_1(caplog: pytest.LogCaptureFixture) -> None:
@@ -306,9 +306,10 @@ def test_handle_flate__autodesk_indexed() -> None:
             PdfReadError,
             match=r"^Expected color space with 4 values, got 3: \['/Indexed', '/DeviceRGB', '\\x00\\x80\\x00\\x80\\x80耀"  # noqa: E501
     ):
-        for name, _image in page.images.items():  # noqa: PERF102
+        for name, image in page.images.items():
             assert isinstance(name, str)
             assert name.startswith("/")
+            assert image.image is not None
 
 
 @pytest.mark.enable_socket
