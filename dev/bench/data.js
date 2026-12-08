@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796740148138,
+  "lastUpdate": 1796741075863,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -135701,6 +135701,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.003399958994747875",
             "extra": "mean: 619.0877274000059 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rahulsingh.ranjan06@gmail.com",
+            "name": "Rahul",
+            "username": "rahul05ranjan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9670da35180e6b1e1e965d49d7b530e277f19988",
+          "message": "ROB: Raise PdfStreamError on invalid Ascii85 encoded data (#4524)\n\nASCII85Decode let the ValueError of base64.a85decode escape for\nmalformed streams, e.g. invalid digits or a group overflowing the\n32-bit limit. Wrap it in PdfStreamError like ASCIIHexDecode does for\nits binascii.Error, so that callers handling the PyPdfError hierarchy\nsee the documented exception type.\n\nFixes #4522.\n\nCo-authored-by: rahul05ranjan <11793455+rahul05ranjan@users.noreply.github.com>\n\n* TST: Build the end-to-end Ascii85 error test with PdfWriter\n\nReplace the hand-rolled PDF/xref construction with PdfWriter,\na page content stream and a font resource, which reproduces\nthe same reader-side failure with a third of the code.\n\nCo-authored-by: rahul05ranjan <11793455+rahul05ranjan@users.noreply.github.com>\n\n* test: assert the PdfStreamError hierarchy directly in decode\n\nDrop the whole-PDF round trip from the #4522 regression test: the\nreader merely calls ASCII85Decode.decode, so calling decode directly\nwith the same corrupted payload proves the same property with a\nquarter of the code.\n\nCo-authored-by: rahul05ranjan <11793455+rahul05ranjan@users.noreply.github.com>\n\n---------\n\nCo-authored-by: rahul05ranjan <11793455+rahul05ranjan@users.noreply.github.com>\nCo-authored-by: Stefan <96178532+stefan6419846@users.noreply.github.com>",
+          "timestamp": "2026-12-08T15:42:24+01:00",
+          "tree_id": "c078737f07979857a1d8a83efdd83f4e494afc19",
+          "url": "https://github.com/py-pdf/pypdf/commit/9670da35180e6b1e1e965d49d7b530e277f19988"
+        },
+        "date": 1796741059600,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 8.569297960643743,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004746384403950574",
+            "extra": "mean: 116.69567385714734 msec\nrounds: 7"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 23.159918023846842,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016228410510527225",
+            "extra": "mean: 43.178045750003946 msec\nrounds: 24"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.36928902650409307,
+            "unit": "iter/sec",
+            "range": "stddev: 0.013211468906884566",
+            "extra": "mean: 2.707906079600002 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 23.283822713609307,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001695515944140512",
+            "extra": "mean: 42.94827410000437 msec\nrounds: 20"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.14522371286357466,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0132250776289269",
+            "extra": "mean: 6.885927788799995 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.597214255938703,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0009562895879050992",
+            "extra": "mean: 626.0900791999802 msec\nrounds: 5"
           }
         ]
       }
