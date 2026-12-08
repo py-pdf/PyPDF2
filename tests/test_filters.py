@@ -1,4 +1,5 @@
 """Test the pypdf.filters module."""
+import base64
 import os
 import random
 import string
@@ -177,7 +178,7 @@ def test_ascii85decode_with_overflow():
     )
 
     for i in inputs:
-        with pytest.raises(ValueError, match=r"^Non-Ascii85 digit found: "):
+        with pytest.raises(PdfStreamError, match=r"Non-Ascii85 digit found: "):
             ASCII85Decode.decode(i)
 
 
@@ -676,15 +677,30 @@ def test_ascii85decode__invalid_end__recoverable(caplog):
 def test_ascii85decode__non_recoverable(caplog):
     # Without our custom handling, this would complain about the final `~>` being missing.
     data = "äöüß"
-    with pytest.raises(ValueError, match="Non-Ascii85 digit found: Ã"):
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found: Ã"):
         ASCII85Decode.decode(data)
     assert "Ignoring missing Ascii85 end marker." in caplog.text
     caplog.clear()
 
     data += "~>"
-    with pytest.raises(ValueError, match="Non-Ascii85 digit found: Ã"):
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found: Ã"):
         ASCII85Decode.decode(data)
     assert caplog.text == ""
+
+
+def test_ascii85decode__overflow_group():
+    # A group larger than 2**32 - 1 is not recoverable either and must not
+    # leak the ValueError of the standard library.
+    with pytest.raises(PdfStreamError, match="Ascii85 overflow"):
+        ASCII85Decode.decode("<~u~>")
+
+
+def test_ascii85decode__error_is_pypdf_exception():
+    """The decode failure must stay within the PyPdfError hierarchy (#4522)."""
+    a85 = bytearray(base64.a85encode(b"BT (Hello World) Tj ET", adobe=True))
+    a85[10] = ord("v")  # corrupt one digit
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found"):
+        ASCII85Decode.decode(bytes(a85))
 
 
 def test_ascii85decode__ignore_whitespaces(caplog):
