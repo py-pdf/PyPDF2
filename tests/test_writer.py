@@ -2497,7 +2497,7 @@ def test_remove_text__font_filter_follows_the_graphics_state():
         assert heading in text
 
 
-def _writer_with_self_referencing_form() -> PdfWriter:
+def _build_writer_with_self_referencing_form() -> PdfWriter:
     """A page whose form XObject lists itself in its own /Resources /XObject."""
     def font(base_font: str) -> DictionaryObject:
         return DictionaryObject({
@@ -2538,7 +2538,7 @@ def _writer_with_self_referencing_form() -> PdfWriter:
 
 def test_remove_text__font_names_with_a_resource_cycle():
     """A form XObject may name itself, so collecting font names has to stop."""
-    writer = _writer_with_self_referencing_form()
+    writer = _build_writer_with_self_referencing_form()
     assert writer.pages[0].extract_text() == "pageHelvetica\nformCourier"
 
     writer.remove_text(font_names=["Courier"])
@@ -2574,7 +2574,7 @@ def test_remove_text__font_reachable_under_two_names():
     assert writer.pages[0].extract_text() == ""
 
 
-@pytest.mark.timeout(10)  # Previously: 21 seconds
+@pytest.mark.timeout(5)  # Previously: 21 seconds
 def test_remove_text__font_names_in_a_chain_of_twice_named_forms():
     """A form named twice is one object, so it must not be walked once per path to it."""
     writer = PdfWriter()
