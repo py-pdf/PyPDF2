@@ -78,6 +78,10 @@ class CryptFilter:
     def _get_stream_crypt(self, obj: StreamObject) -> CryptBase:
         # ISO 32000-2, table 20: /EFF covers embedded file streams, /StmF the
         # remaining ones. /EFF defaults to /StmF, thus both are usually equal.
+        # /Type is optional for an embedded file stream (ISO 32000-2, table 44).
+        # One written without it keeps using /StmF: recognising it would mean
+        # resolving every /EF reference up front, which is not available here as
+        # objects are decrypted one by one while they are being read.
         if obj.get("/Type") == "/EmbeddedFile":
             return self.ef_crypt
         return self.stm_crypt
