@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796741228699,
+  "lastUpdate": 1796742133600,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -135767,6 +135767,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0009562895879050992",
             "extra": "mean: 626.0900791999802 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "info@martin-thoma.de",
+            "name": "Martin Thoma",
+            "username": "MartinThoma"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9a0fdd8f657cc20f121b10a515262ccc61b6b174",
+          "message": "TST: Give every parametrized case in test_generic.py a meaningful id (#4601)\n\nMost parametrized tests in tests/test_generic.py had ids that pytest\nderived from the values, such as\ntest_read_array_of_nulls[[null null]-expected0],\ntest_indirect_object_premature[] and [foo ],\ntest_read_object__leading_comments[\\r\\n-999],\ntest_dictionaryobject_read_from_stream_stream_stream_valid[True-4-True]\nor test_inline_image_at_end_of_stream[]. A failing case did not say\nwhich scenario broke.\n\nEach of these cases is now a pytest.param with an id that names the\nscenario, such as truncated-after-nu, end-before-generation-number,\ncrlf-one-below-limit, strict-too-short or end-after-ei. Comments that\nonly named a case gave way to the id; test_extract_text keeps its ids\nbut moves them from a separate ids list and comments into its\npytest.param cases. The cases, their values and the test bodies stay\nthe same.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T16:00:29+01:00",
+          "tree_id": "ebc7013afa0c3fd2a2241bb337b503af75fe5508",
+          "url": "https://github.com/py-pdf/pypdf/commit/9a0fdd8f657cc20f121b10a515262ccc61b6b174"
+        },
+        "date": 1796742118776,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 12.625059405352008,
+            "unit": "iter/sec",
+            "range": "stddev: 0.005353981309943031",
+            "extra": "mean: 79.20754809090883 msec\nrounds: 11"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 33.56857869695152,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006260688945521096",
+            "extra": "mean: 29.78976289189192 msec\nrounds: 37"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.5615829355996703,
+            "unit": "iter/sec",
+            "range": "stddev: 0.007317289403324845",
+            "extra": "mean: 1.7806808871999977 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 33.47198509589374,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016376140680307604",
+            "extra": "mean: 29.87573032000057 msec\nrounds: 25"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.20651829887812648,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011955057876863762",
+            "extra": "mean: 4.8421859246 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 2.0745641833774737,
+            "unit": "iter/sec",
+            "range": "stddev: 0.002982903286150872",
+            "extra": "mean: 482.0289523999975 msec\nrounds: 5"
           }
         ]
       }
