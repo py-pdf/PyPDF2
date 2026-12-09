@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796806793519,
+  "lastUpdate": 1796806954998,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -186853,6 +186853,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.025659755001844017",
             "extra": "mean: 533.1623344000093 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "2422725977@qq.com",
+            "name": "Xin Xia",
+            "username": "2422725977"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4321e4fc5f7098c15036331d4a64cf4057b489b7",
+          "message": "BUG: Parse timezone-less ISO 8601 XMP dates and escape fractional-second separator (#4604)",
+          "timestamp": "2026-12-09T09:57:39+01:00",
+          "tree_id": "71ddfdc99a1b8f2d3843386774459cad5d4555ac",
+          "url": "https://github.com/py-pdf/pypdf/commit/4321e4fc5f7098c15036331d4a64cf4057b489b7"
+        },
+        "date": 1796806938171,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 40.05854813184332,
+            "unit": "iter/sec",
+            "range": "stddev: 0.010967642307442394",
+            "extra": "mean: 24.963460899999035 msec\nrounds: 40"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 28.2453224577699,
+            "unit": "iter/sec",
+            "range": "stddev: 0.01054028097580847",
+            "extra": "mean: 35.404092181815884 msec\nrounds: 22"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.2356472552822602,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02886135793408935",
+            "extra": "mean: 809.292454399997 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 34.56268762467204,
+            "unit": "iter/sec",
+            "range": "stddev: 0.017865362965413002",
+            "extra": "mean: 28.932935160000852 msec\nrounds: 50"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.2346328832605755,
+            "unit": "iter/sec",
+            "range": "stddev: 0.03418054602335056",
+            "extra": "mean: 4.261977205000005 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.2044835843408437,
+            "unit": "iter/sec",
+            "range": "stddev: 0.04239729842862422",
+            "extra": "mean: 830.2313232000188 msec\nrounds: 5"
           }
         ]
       }
