@@ -1,5 +1,6 @@
 """Test the pypdf._reader module."""
 import io
+import re
 import struct
 import sys
 import time
@@ -890,35 +891,36 @@ def _pdf_with_trailer_entries(entries: bytes) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("entries", "key"),
+    ("entries", "message"),
     [
-        (b"/Prev 999 0 R", "/Prev"),
-        (b"/Prev 2 0 R", "/Prev"),
-        (b"/Prev /Name", "/Prev"),
-        (b"/XRefStm 999 0 R", "/XRefStm"),
+        (b"/Prev 999 0 R", "/Prev in the trailer is not an integer: 999 0 R"),
+        (b"/Prev 2 0 R", "/Prev in the trailer is not an integer: 2 0 R"),
+        (b"/Prev /Name", "/Prev in the trailer is not an integer: '/Name'"),
+        (b"/XRefStm 999 0 R", "/XRefStm in the trailer is not an integer: 999 0 R"),
     ],
 )
-def test_trailer_offset_not_an_integer(entries, key, caplog):
+def test_trailer_offset_not_an_integer(entries, message, caplog):
     """A trailer /Prev or /XRefStm that is not an integer is ignored, not resolved."""
     pdf_data = _pdf_with_trailer_entries(entries)
 
     reader = PdfReader(BytesIO(pdf_data))
     assert len(reader.pages) == 1
-    assert f"{key} in the trailer is not an integer" in caplog.text
+    assert caplog.messages == [f"{message}, ignoring it"]
 
-    with pytest.raises(PdfReadError, match=f"^{key} in the trailer is not an integer"):
+    with pytest.raises(PdfReadError, match=f"^{re.escape(message)}$"):
         PdfReader(BytesIO(pdf_data), strict=True)
 
 
-def test_xref_stream_prev_not_an_integer(caplog):
-    """A /Prev in a cross-reference stream that is not an integer is ignored."""
+@pytest.mark.parametrize("key", ["/Prev", "/XRefStm"])
+def test_xref_stream_offset_not_an_integer(key, caplog):
+    """A /Prev or /XRefStm in a cross-reference stream that is not an integer is ignored."""
     encoded = FlateDecode.encode(b"\x02\x02")
     pdf_data = _generate_pdf15_xref_stream_pdf_file(size=22, encoded=encoded, index="[20 2]")
-    pdf_data = pdf_data.replace(b"/Root 1 0 R ", b"/Root 1 0 R /Prev 999 0 R ")
+    pdf_data = pdf_data.replace(b"/Root 1 0 R ", b"/Root 1 0 R " + key.encode() + b" 999 0 R ")
 
     reader = PdfReader(BytesIO(pdf_data))
     assert list(reader.xref_objStm) == [20, 21]
-    assert "/Prev in the trailer is not an integer" in caplog.text
+    assert caplog.messages == [f"{key} in the trailer is not an integer: 999 0 R, ignoring it"]
 
 
 def test_cyclic_pages_tree():

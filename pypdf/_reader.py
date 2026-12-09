@@ -1357,8 +1357,9 @@ class PdfReader(PdfDocCommon):
         for key in self._XREF_STREAM_TRAILER_KEYS:
             if key in xrefstream and key not in self.trailer:
                 self.trailer[NameObject(key)] = xrefstream.raw_get(key)
-        if "/XRefStm" in xrefstream:
-            self._try_read_xref_stm(stream, cast(int, xrefstream["/XRefStm"]))
+        xref_stm = self._get_trailer_offset(xrefstream, "/XRefStm")
+        if xref_stm is not None:
+            self._try_read_xref_stm(stream, xref_stm)
 
     def _read_xref(self, stream: StreamType) -> int | None:
         self._read_standard_xref_table(stream)
@@ -1388,13 +1389,18 @@ class PdfReader(PdfDocCommon):
         value = trailer.raw_get(key)
         if isinstance(value, int):
             return value
+        # Describe a reference by its object number, as its repr changes between runs.
+        if isinstance(value, IndirectObject):
+            description = f"{value.idnum} {value.generation} R"
+        else:
+            description = repr(value)
         if self.strict:
-            raise PdfReadError(f"{key} in the trailer is not an integer: {value!r}")
+            raise PdfReadError(f"{key} in the trailer is not an integer: {description}")
         logger_warning(
-            "%(key)s in the trailer is not an integer: %(value)r, ignoring it",
+            "%(key)s in the trailer is not an integer: %(description)s, ignoring it",
             source=__name__,
             key=key,
-            value=value,
+            description=description,
         )
         return None
 
