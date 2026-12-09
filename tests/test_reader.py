@@ -13,6 +13,7 @@ import pytest
 from pypdf import PdfReader, PdfWriter, apply_configuration
 from pypdf._crypt_providers import crypt_provider
 from pypdf._reader import convert_to_int
+from pypdf._utils import get_stream_data
 from pypdf.constants import ImageAttributes, PageAttributes, UserAccessPermissions
 from pypdf.errors import (
     EmptyFileError,
@@ -3200,6 +3201,73 @@ def test_load_recovery_cache():
         assert reader._load_recovery_cache(b"") == {1: (10, 0), 2: (30, 0), 3: (42, 1)}
 
 
+def test_get_object__missing_ids_scan_stream_once(caplog):
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    buffer.seek(0)
+    reader = PdfReader(buffer)
+    with mock.patch("pypdf._reader.get_stream_data", wraps=get_stream_data) as mocked:
+        for number in range(90001, 90006):
+            reader.get_object(number)
+        assert mocked.call_count == 1
+
+    missing_warnings = [
+        message
+        for message in caplog.messages
+        if message.startswith("Object ") and message.endswith(" not defined.")
+    ]
+    assert missing_warnings == [
+        "Object 90001 0 not defined.",
+        "Object 90002 0 not defined.",
+        "Object 90003 0 not defined.",
+        "Object 90004 0 not defined.",
+        "Object 90005 0 not defined.",
+    ]
+
+
+def test_get_object__recovers_object_missing_from_xref(caplog):
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    orphan = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Action"),
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("1"),
+            }
+        )
+    )
+    orphan_id = orphan.idnum
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    buffer.seek(0)
+    reader = PdfReader(buffer)
+    for generation_map in reader.xref.values():
+        generation_map.pop(orphan_id, None)
+
+    recovered = reader.get_object(orphan_id)
+    assert isinstance(recovered, DictionaryObject)
+    assert recovered.get("/Type") == "/Action"
+    assert f"Object {orphan_id} 0 found" in caplog.messages
+    assert reader.get_object(orphan_id) is recovered
+
+
+def test_get_object__missing_id__strict_raises():
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    buffer.seek(0)
+    reader = PdfReader(buffer, strict=True)
+    with pytest.raises(expected_exception=PdfReadError, match=r"^Could not find object\.$"):
+        reader.get_object(90001)
+
+
 def test_flatten_rejects_typeless_non_page_kid_strict():
     """A /Kids entry resolving to a typeless non-page dictionary (here a
     linearization parameter dictionary) must not be counted as a page in strict
@@ -3825,6 +3893,53 @@ def test_read_xref__hybrid_pdf__limit():
             expected_exception=LimitReachedError, match=r"^Maximum XRef stream entry limit reached: 2 > 1\.$"
     ):
         PdfReader(BytesIO(pdf), xref_stream_maximum_entries=1)
+
+
+def test_read_xref__w_too_short() -> None:
+    entries = b"\x00\x00\x01\x0a"
+    pdf = (
+        b"%PDF-1.5\n"
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 3 3] >>endobj\n"
+    )
+    pdf += (
+        b"4 0 obj\n<< /Type /XRef /Size 5 /Root 1 0 R /W [1 1] /Length 4 >>\nstream\n"
+        + entries
+        + b"\nendstream\nendobj\n"
+    )
+    pdf += b"startxref\n%d\n%%%%EOF\n" % pdf.find(b"4 0 obj")
+    with pytest.raises(
+        PdfReadError,
+        match=r"^Trailer cannot be read: XRef stream /W must have at least 3 entries, got \[1, 1\]\.$",
+    ):
+        PdfReader(BytesIO(pdf), strict=False)
+
+
+def test_read_xref__negative_xref_stm_is_ignored(caplog: pytest.LogCaptureFixture) -> None:
+    pdf = bytearray(b"%PDF-1.5\n")
+    objects = [
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 3 3] >>endobj\n",
+    ]
+    offsets = []
+    for obj in objects:
+        offsets.append(len(pdf))
+        pdf.extend(obj)
+    xref = len(pdf)
+    pdf.extend(b"xref\n0 4\n")
+    pdf.extend(b"0000000000 65535 f \n")
+    for offset in offsets:
+        pdf.extend(b"%010d 00000 n \n" % offset)
+    pdf.extend(b"trailer\n<< /Size 4 /Root 1 0 R /XRefStm -5 >>\n")
+    pdf.extend(b"startxref\n%d\n%%%%EOF\n" % xref)
+
+    reader = PdfReader(BytesIO(pdf), strict=False)
+    assert len(reader.pages) == 1
+    assert caplog.messages == [
+        "XRef object at -5 can not be read, some object may be missing"
+    ]
 
 
 def _build_pdf_with_resources_in_objstm(objstm_num: int) -> bytes:

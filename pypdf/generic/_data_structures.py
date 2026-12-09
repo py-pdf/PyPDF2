@@ -1708,7 +1708,10 @@ class ContentStream(DecodedStreamObject):
                 if operator == b"BI":
                     # begin inline image - a completely different parsing
                     # mechanism is required, of course... thanks buddy...
-                    assert operands == []
+                    if operands:
+                        raise PdfReadError(
+                            "Inline image operator BI must not be preceded by operands."
+                        )
                     self._check_limits(parsing_budget=parsing_budget, token_decrement=2)
 
                     from ._image_inline import read_inline_image  # noqa: PLC0415

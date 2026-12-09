@@ -2,6 +2,8 @@
 import re
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from unittest import mock
+from xml.dom.minidom import Document
 
 import pytest
 
@@ -118,6 +120,35 @@ def test_converter_date():
 
     date = pypdf.xmp._converter_date("2021-04-28T12:23:01-03:00")
     assert date == datetime(2021, 4, 28, 15, 23, 1)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2024-01-02T14:35:20", datetime(2024, 1, 2, 14, 35, 20)),
+        ("2024-01-02T14:35:20.123", datetime(2024, 1, 2, 14, 35, 20, 123000)),
+        ("2024-01-02T14:35", datetime(2024, 1, 2, 14, 35, 0)),
+        ("2024-01-02T14:35:20Z\n", datetime(2024, 1, 2, 14, 35, 20)),
+        ("  2024-01-02T14:35:20  ", datetime(2024, 1, 2, 14, 35, 20)),
+    ],
+)
+def test_converter_date_without_timezone(value: str, expected: datetime) -> None:
+    """ISO 8601 timestamps without a timezone suffix keep their time component."""
+    assert pypdf.xmp._converter_date(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-01-02T03:04:05x123Z",
+        "2024-01-02T03:04:05:12Z",
+        "2024-01-02garbage",
+    ],
+)
+def test_converter_date_invalid_formats(value: str) -> None:
+    """Malformed ISO 8601 separators or trailing text raise ValueError."""
+    with pytest.raises(ValueError, match=r"^Invalid date format: "):
+        pypdf.xmp._converter_date(value)
 
 
 @pytest.mark.parametrize(
@@ -1112,6 +1143,51 @@ def test_xmp_information__element_limit():
     with pytest.raises(
             expected_exception=LimitReachedError,
             match=r"^XMP metadata exceeds limit of 100000 elements\.$"
+    ):
+        XmpInformation(stream)
+
+
+def test_xmp_information__nesting_depth_limit() -> None:
+    stream = ContentStream(pdf=None, stream=None)
+    depth = 150
+    inner = b"<a/>"
+    for index in range(depth):
+        inner = b"<n%d>%s</n%d>" % (index, inner, index)
+    stream.set_data(
+        b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        b"<dc:description>%s</dc:description>"
+        b"</rdf:Description></rdf:RDF></x:xmpmeta>"
+        % inner
+    )
+
+    with pytest.raises(
+        expected_exception=LimitReachedError,
+        match=r"^XMP metadata exceeds nesting depth limit of 100\.$",
+    ):
+        XmpInformation(stream)
+
+
+def test_xmp_information__recursion_during_namespace_walk_is_pdf_read_error() -> None:
+    stream = ContentStream(pdf=None, stream=None)
+    stream.set_data(
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about=""/>'
+        b"</rdf:RDF></x:xmpmeta>"
+    )
+
+    def raise_recursion_error(*_args: object) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    with (
+        mock.patch.object(Document, "getElementsByTagNameNS", raise_recursion_error),
+        pytest.raises(
+            expected_exception=PdfReadError,
+            match=r"^XML in XmpInformation was invalid:",
+        ),
     ):
         XmpInformation(stream)
 

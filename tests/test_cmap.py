@@ -15,6 +15,7 @@ from pypdf._cmap import (
     get_encoding,
     parse_bfchar,
     parse_bfrange,
+    prepare_cm,
 )
 from pypdf._codecs import charset_encoding
 from pypdf.errors import LimitReachedError
@@ -1267,3 +1268,14 @@ def test_parse_bfchar__mapping_size_is_being_recalculated(line: bytes) -> None:
             mock.patch("pypdf._cmap._check_mapping_size") as check_mock:
         parse_bfchar(line=line, int_entry=int_entry, map_dict={})
     check_mock.assert_called_once_with(10)
+
+
+def test_prepare_cm__rejects_oversized_structure_before_expand() -> None:
+    to_unicode = DecodedStreamObject()
+    to_unicode.set_data(b"]" * 85)
+    font = DictionaryObject({NameObject("/ToUnicode"): to_unicode})
+
+    with mock.patch("pypdf._cmap.MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS", 10 * 2 + 64), pytest.raises(
+            LimitReachedError, match=r"^Maximum /ToUnicode preparation limit reached: 85 > 84\.$",
+    ):
+        prepare_cm(font)

@@ -88,7 +88,11 @@ def test_create_string_object_exception():
 
 
 @pytest.mark.parametrize(
-    ("value", "expected", "tell"), [(b"true", b"true", 4), (b"false", b"false", 5)]
+    ("value", "expected", "tell"),
+    [
+        pytest.param(b"true", b"true", 4, id="true"),
+        pytest.param(b"false", b"false", 5, id="false"),
+    ],
 )
 def test_boolean_object(value, expected, tell):
     stream = BytesIO(value)
@@ -142,7 +146,16 @@ def test_null_object_exception():
     assert exc.value.args[0] == "Could not read Null object"
 
 
-@pytest.mark.parametrize("value", [b"", b"False", b"foo ", b"foo  ", b"foo bar"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"False", id="end-in-object-number"),
+        pytest.param(b"foo ", id="end-before-generation-number"),
+        pytest.param(b"foo  ", id="end-in-whitespace-before-generation-number"),
+        pytest.param(b"foo bar", id="end-in-generation-number"),
+    ],
+)
 def test_indirect_object_premature(value):
     stream = BytesIO(value)
     with pytest.raises(expected_exception=PdfStreamError, match=re.escape(STREAM_TRUNCATED_PREMATURELY)):
@@ -166,6 +179,55 @@ def test_read_hex_string_from_stream_non_hex():
     with pytest.raises(PdfStreamError) as exc:
         read_hex_string_from_stream(stream)
     assert "Invalid hexadecimal character" in exc.value.args[0]
+
+
+@pytest.mark.parametrize(
+    ("data", "expected", "position"),
+    [
+        pytest.param(b"<>", "", 2, id="empty"),
+        pytest.param(b"<> /Next 1 0 R", "", 2, id="empty-before-more-data"),
+        pytest.param(b"<414>", "A@", 5, id="odd-number-of-digits"),
+        pytest.param(b"<4 1\x00\t\n\x0c\r 42>/Next", "AB", 13, id="all-whitespaces"),
+        pytest.param(b"< 41>", "A", 5, id="leading-whitespace"),
+        pytest.param(b"<" + b"4" * 254 + b">", "D" * 127, 256, id="end-before-chunk-edge"),
+        pytest.param(b"<" + b"4" * 255 + b">", "D" * 127 + "@", 257, id="end-at-chunk-edge"),
+        pytest.param(b"<" + b"4" * 256 + b">", "D" * 128, 258, id="end-after-chunk-edge"),
+        pytest.param(b"<" + b"41" * 300 + b">]", "A" * 300, 602, id="two-chunks"),
+    ],
+)
+def test_read_hex_string_from_stream__position(data, expected, position):
+    stream = BytesIO(data)
+    assert read_hex_string_from_stream(stream) == expected
+    assert stream.tell() == position
+
+
+@pytest.mark.parametrize(
+    ("data", "message", "position"),
+    [
+        pytest.param(
+            b"<41 4G>", "Invalid hexadecimal character b'G' in hex string", 6, id="invalid-character"
+        ),
+        pytest.param(
+            b"<41\x0b42>",
+            "Invalid hexadecimal character b'\\x0b' in hex string",
+            4,
+            id="vertical-tab",
+        ),
+        pytest.param(
+            b"<" + b"41" * 300 + b"Z>",
+            "Invalid hexadecimal character b'Z' in hex string",
+            602,
+            id="invalid-character-in-second-chunk",
+        ),
+        pytest.param(b"<4141", STREAM_TRUNCATED_PREMATURELY, 5, id="truncated"),
+        pytest.param(b"<" + b"41" * 300, STREAM_TRUNCATED_PREMATURELY, 601, id="truncated-in-second-chunk"),
+    ],
+)
+def test_read_hex_string_from_stream__error_position(data, message, position):
+    stream = BytesIO(data)
+    with pytest.raises(PdfStreamError, match=f"^{re.escape(message)}$"):
+        read_hex_string_from_stream(stream)
+    assert stream.tell() == position
 
 
 def test_read_string_from_stream_exception():
@@ -337,7 +399,9 @@ def test_encode_pdfdocencoding_keyerror():
     assert exc.value.args[0] == "pdfdocencoding"
 
 
-@pytest.mark.parametrize("test_input", ["", "data"])
+@pytest.mark.parametrize(
+    "test_input", [pytest.param("", id="empty"), pytest.param("data", id="ascii")]
+)
 def test_encode_pdfdocencoding_returns_bytes(test_input):
     """
     Test that encode_pdfdocencoding() always returns bytes because bytearray
@@ -385,15 +449,36 @@ def test_read_object_comment():
     assert out == 1
 
 
-@pytest.mark.parametrize("count", [0, 1, _MAX_LEADING_COMMENTS - 1, _MAX_LEADING_COMMENTS])
-@pytest.mark.parametrize("newline", [b"\n", b"\r", b"\r\n"])
+@pytest.mark.parametrize(
+    "count",
+    [
+        pytest.param(0, id="no-comment"),
+        pytest.param(1, id="one-comment"),
+        pytest.param(_MAX_LEADING_COMMENTS - 1, id="one-below-limit"),
+        pytest.param(_MAX_LEADING_COMMENTS, id="at-limit"),
+    ],
+)
+@pytest.mark.parametrize(
+    "newline",
+    [
+        pytest.param(b"\n", id="lf"),
+        pytest.param(b"\r", id="cr"),
+        pytest.param(b"\r\n", id="crlf"),
+    ],
+)
 def test_read_object__leading_comments(count, newline):
     stream = BytesIO((b"% comment" + newline + b" \t") * count + b"42 next")
     assert read_object(stream, None) == 42
     assert stream.read() == b" next"
 
 
-@pytest.mark.parametrize("count", [_MAX_LEADING_COMMENTS + 1, 2 * _MAX_LEADING_COMMENTS])
+@pytest.mark.parametrize(
+    "count",
+    [
+        pytest.param(_MAX_LEADING_COMMENTS + 1, id="one-above-limit"),
+        pytest.param(2 * _MAX_LEADING_COMMENTS, id="twice-the-limit"),
+    ],
+)
 def test_read_object__leading_comments_limit(count):
     stream = BytesIO(b"% comment\n" * count + b"42 ")
     with pytest.raises(
@@ -417,11 +502,11 @@ def test_read_object__leading_comments_limit_before_scanning():
 @pytest.mark.parametrize(
     ("token", "expected_type"),
     [
-        (b"/Example", NameObject),
-        (b"true", BooleanObject),
-        (b"null", NullObject),
-        (b"1 0 R", IndirectObject),
-        (b"[42]", ArrayObject),
+        pytest.param(b"/Example", NameObject, id="name"),
+        pytest.param(b"true", BooleanObject, id="boolean"),
+        pytest.param(b"null", NullObject, id="null"),
+        pytest.param(b"1 0 R", IndirectObject, id="indirect-reference"),
+        pytest.param(b"[42]", ArrayObject, id="array"),
     ],
 )
 def test_read_object__leading_comments_dispatch(token, expected_type):
@@ -430,7 +515,9 @@ def test_read_object__leading_comments_dispatch(token, expected_type):
     assert stream.read() == b" tail"
 
 
-@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "strict", [pytest.param(False, id="non-strict"), pytest.param(True, id="strict")]
+)
 def test_read_object__leading_comments_limit_in_dictionary(strict):
     stream = BytesIO(b"<< /Value " + b"% comment\n" * (_MAX_LEADING_COMMENTS + 1) + b"42 >>")
     pdf = ReaderDummy()
@@ -441,25 +528,45 @@ def test_read_object__leading_comments_limit_in_dictionary(strict):
         read_object(stream, pdf)
 
 
-@pytest.mark.parametrize(("prefix", "suffix"), [(b"[", b"]"), (b"<< /Value ", b">>")])
+@pytest.mark.parametrize(
+    ("prefix", "suffix"),
+    [
+        pytest.param(b"[", b"]", id="array"),
+        pytest.param(b"<< /Value ", b">>", id="dictionary"),
+    ],
+)
 def test_read_object__leading_comments_in_container(prefix, suffix):
     result = read_object(BytesIO(prefix + b"% comment\n" * _MAX_LEADING_COMMENTS + b"42 " + suffix), None)
     assert (result[0] if isinstance(result, ArrayObject) else result["/Value"]) == 42
 
 
-@pytest.mark.parametrize("token", [b"(A)", b"<41>"])
+@pytest.mark.parametrize(
+    "token", [pytest.param(b"(A)", id="literal-string"), pytest.param(b"<41>", id="hex-string")]
+)
 def test_read_object__leading_comments_forced_encoding(token):
     result = read_object(BytesIO(b"% comment\n" * _MAX_LEADING_COMMENTS + token), None, {65: "Z"})
     assert result == "Z"
 
 
-@pytest.mark.parametrize("data", [b"% comment", b"% first\n% comment"])
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(b"% comment", id="one-comment"),
+        pytest.param(b"% first\n% comment", id="two-comments"),
+    ],
+)
 def test_read_object__leading_comments_truncated(data):
     with pytest.raises(expected_exception=PdfStreamError, match=r"^File ended unexpectedly\.$"):
         read_object(BytesIO(data), None)
 
 
-@pytest.mark.parametrize("data", [b"% comment\n", b"% comment\n \t"])
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(b"% comment\n", id="comment-only"),
+        pytest.param(b"% comment\n \t", id="comment-and-whitespace"),
+    ],
+)
 def test_read_object__leading_comments_without_object(data):
     with pytest.raises(expected_exception=PdfReadError, match="Invalid Elementary Object"):
         read_object(BytesIO(data), None)
@@ -468,11 +575,11 @@ def test_read_object__leading_comments_without_object(data):
 @pytest.mark.parametrize(
     ("data", "idnum", "generation", "remainder"),
     [
-        (b"12 0 R/Next", 12, 0, b"/Next"),
-        (b"12\n0\r\nR>>", 12, 0, b">>"),
-        (b"-12 3 R ", -12, 3, b" "),
+        pytest.param(b"12 0 R/Next", 12, 0, b"/Next", id="followed-by-name"),
+        pytest.param(b"12\n0\r\nR>>", 12, 0, b">>", id="newlines-as-separators"),
+        pytest.param(b"-12 3 R ", -12, 3, b" ", id="negative-object-number"),
         # A vertical tab is no whitespace in PDF, but the intention is clear
-        (b"12 0 \x0bR ", 12, 0, b" "),
+        pytest.param(b"12 0 \x0bR ", 12, 0, b" ", id="vertical-tab-before-r"),
     ],
 )
 def test_read_object__indirect_object(data, idnum, generation, remainder):
@@ -491,13 +598,13 @@ def test_read_object__indirect_object(data, idnum, generation, remainder):
 @pytest.mark.parametrize(
     ("data", "expected", "remainder"),
     [
-        (b"123/Next", NumberObject(123), b"/Next"),
-        (b"-4.5]", FloatObject(-4.5), b"]"),
-        (b"12 0 obj", NumberObject(12), b" 0 obj"),
-        # The number ends with the stream
-        (b"123", NumberObject(123), b""),
-        # The number is longer than the peek of the reference check
-        (b"1" * 25 + b" ", NumberObject(int("1" * 25)), b" "),
+        pytest.param(b"123/Next", NumberObject(123), b"/Next", id="integer-followed-by-name"),
+        pytest.param(b"-4.5]", FloatObject(-4.5), b"]", id="negative-float-before-array-end"),
+        pytest.param(b"12 0 obj", NumberObject(12), b" 0 obj", id="object-header-is-no-reference"),
+        pytest.param(b"123", NumberObject(123), b"", id="end-of-stream"),
+        pytest.param(
+            b"1" * 25 + b" ", NumberObject(int("1" * 25)), b" ", id="longer-than-reference-peek"
+        ),
     ],
 )
 def test_read_object__number(data, expected, remainder):
@@ -531,10 +638,14 @@ def test_read_array_of_numbers_and_references__function_calls():
 @pytest.mark.parametrize(
     ("data", "expected"),
     [
-        (b"[null null]", [NullObject(), NullObject()]),
-        (b"[null]", [NullObject()]),
-        (b"[nullnull 1]", [NullObject(), NullObject(), NumberObject(1)]),
-        (b"[ null\n/A ]", [NullObject(), NameObject("/A")]),
+        pytest.param(b"[null null]", [NullObject(), NullObject()], id="two-nulls"),
+        pytest.param(b"[null]", [NullObject()], id="one-null"),
+        pytest.param(
+            b"[nullnull 1]",
+            [NullObject(), NullObject(), NumberObject(1)],
+            id="nulls-without-separator",
+        ),
+        pytest.param(b"[ null\n/A ]", [NullObject(), NameObject("/A")], id="null-before-name"),
     ],
 )
 def test_read_array_of_nulls(data, expected):
@@ -543,7 +654,14 @@ def test_read_array_of_nulls(data, expected):
     assert all(type(value) is type(other) for value, other in zip(array, expected, strict=True))
 
 
-@pytest.mark.parametrize("data", [b"[nul]", b"[nu", b"[n"])
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(b"[nul]", id="misspelled"),
+        pytest.param(b"[nu", id="truncated-after-nu"),
+        pytest.param(b"[n", id="truncated-after-n"),
+    ],
+)
 def test_read_array_of_nulls__invalid(data):
     with pytest.raises(PdfReadError, match=r"^Could not read Null object$"):
         ArrayObject.read_from_stream(BytesIO(data), ReaderDummy())
@@ -662,7 +780,9 @@ def test_dictionaryobject_read_from_stream_stream_no_newline():
     assert exc.value.args[0] == "Stream data must be followed by a newline"
 
 
-@pytest.mark.parametrize(("strict"), [(True), (False)])
+@pytest.mark.parametrize(
+    "strict", [pytest.param(True, id="strict"), pytest.param(False, id="non-strict")]
+)
 def test_dictionaryobject_read_from_stream_stream_no_stream_length(strict, caplog):
     stream = BytesIO(b"<< /S /GoTo >>stream\n123456789endstream abcd")
 
@@ -684,11 +804,11 @@ def test_dictionaryobject_read_from_stream_stream_no_stream_length(strict, caplo
 @pytest.mark.parametrize(
     ("strict", "length", "should_fail"),
     [
-        (True, 6, False),
-        (True, 10, False),
-        (True, 4, True),
-        (False, 6, False),
-        (False, 10, False),
+        pytest.param(True, 6, False, id="strict-exact-length"),
+        pytest.param(True, 10, False, id="strict-too-long"),
+        pytest.param(True, 4, True, id="strict-too-short"),
+        pytest.param(False, 6, False, id="non-strict-exact-length"),
+        pytest.param(False, 10, False, id="non-strict-too-long"),
     ],
 )
 def test_dictionaryobject_read_from_stream_stream_stream_valid(
@@ -938,38 +1058,36 @@ def test_insert_child_before_last_with_multiple_existing():
 @pytest.mark.parametrize(
     ("url", "name", "caplog_content"),
     [
-        (  # parse_content_stream_peek_percentage
+        pytest.param(
             "https://github.com/user-attachments/files/18381763/tika-985770.pdf",
             "tika-985770.pdf",
             "",
+            id="parse_content_stream_peek_percentage",
         ),
-        (  # read_inline_image_no_has_q
+        pytest.param(
             "https://github.com/user-attachments/files/18381775/tika-998719.pdf",
             "tika-998719.pdf",
             "",
+            id="read_inline_image_no_has_q",
         ),
-        (  # read_inline_image_loc_neg_1
+        pytest.param(
             "https://github.com/user-attachments/files/18381706/tika-935066.pdf",
             "tika-935066.pdf",
             "",
+            id="read_inline_image_loc_neg_1",
         ),
-        (  # object_read_from_stream_unicode_error
+        pytest.param(
             "https://github.com/user-attachments/files/18381750/tika-974966.pdf",
             "tika-974966.pdf",
             "",
+            id="object_read_from_stream_unicode_error",
         ),
-        (  # dict_read_from_stream
+        pytest.param(
             "https://github.com/user-attachments/files/18381762/tika-984877.pdf",
             "tika-984877.pdf",
             "Multiple definitions in dictionary at byte 0x1084 for key /Length",
+            id="dict_read_from_stream",
         ),
-    ],
-    ids=[
-        "parse_content_stream_peek_percentage",
-        "read_inline_image_no_has_q",
-        "read_inline_image_loc_neg_1",
-        "object_read_from_stream_unicode_error",
-        "dict_read_from_stream",
     ],
 )
 def test_extract_text(caplog, url: str, name: str, caplog_content: str):
@@ -1117,24 +1235,36 @@ def test_create_string_object_force():
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("0.000000", "0.0"),
-        ("0.0", "0.0"),
-        ("1.0", "1"),
-        ("0.123000", "0.123"),
-        ("0.000123000", "0.000123"),
-        ("0", "0.0"),
-        ("1", "1"),
-        ("1.01", "1.01"),
-        ("1.010", "1.01"),
-        ("0000.0000", "0.0"),
-        ("0.10101010", "0.1010101"),
-        ("50000000000", "50000000000"),
-        ("99900000000000000123", "99900000000000000000"),
-        ("99900000000000000123.456000", "99900000000000000000"),
-        ("0.00000000000000000000123", "0.00000000000000000000123"),
-        ("0.00000123", "0.00000123"),
-        ("0.00000000000000000000123000", "0.00000000000000000000123"),
-        ("-4.6", "-4.6"),  # from #1910
+        pytest.param("0.000000", "0.0", id="zero-with-trailing-zeros"),
+        pytest.param("0.0", "0.0", id="zero"),
+        pytest.param("1.0", "1", id="integral-float"),
+        pytest.param("0.123000", "0.123", id="fraction-with-trailing-zeros"),
+        pytest.param("0.000123000", "0.000123", id="small-fraction-with-trailing-zeros"),
+        pytest.param("0", "0.0", id="integer-zero"),
+        pytest.param("1", "1", id="integer-one"),
+        pytest.param("1.01", "1.01", id="fraction"),
+        pytest.param("1.010", "1.01", id="fraction-with-trailing-zero"),
+        pytest.param("0000.0000", "0.0", id="zero-with-leading-zeros"),
+        pytest.param("0.10101010", "0.1010101", id="eight-decimal-places"),
+        pytest.param("50000000000", "50000000000", id="large-integer"),
+        pytest.param(
+            "99900000000000000123", "99900000000000000000", id="integer-beyond-float-precision"
+        ),
+        pytest.param(
+            "99900000000000000123.456000",
+            "99900000000000000000",
+            id="large-float-beyond-float-precision",
+        ),
+        pytest.param(
+            "0.00000000000000000000123", "0.00000000000000000000123", id="tiny-fraction"
+        ),
+        pytest.param("0.00000123", "0.00000123", id="small-fraction"),
+        pytest.param(
+            "0.00000000000000000000123000",
+            "0.00000000000000000000123",
+            id="tiny-fraction-with-trailing-zeros",
+        ),
+        pytest.param("-4.6", "-4.6", id="negative"),  # from #1910
         # (
         #    "50032481330523882508234.00000000000000000000123000",
         #    "50032481330523882508234.00000000000000000000123",
@@ -1595,7 +1725,14 @@ Q\nQ\nBT 1 0 0 1 200 100 Tm (Test) Tj T* ET\n \n"""
     assert co.operations[7][0]["data"] == b"abcdefghijklmnop"
 
 
-@pytest.mark.parametrize("tail", [b"", b"\n", b"\nQ\n"])
+@pytest.mark.parametrize(
+    "tail",
+    [
+        pytest.param(b"", id="end-after-ei"),
+        pytest.param(b"\n", id="newline-after-ei"),
+        pytest.param(b"\nQ\n", id="operator-after-ei"),
+    ],
+)
 @pytest.mark.parametrize(
     ("filter_name", "image_data"),
     [
@@ -1619,7 +1756,14 @@ def test_content_stream_filtered_inline_image_at_end_of_stream(filter_name, imag
     assert operations[1:] == ([([], b"Q")] if tail == b"\nQ\n" else [])
 
 
-@pytest.mark.parametrize("tail", [b"", b"\n", b"\nQ\n"])
+@pytest.mark.parametrize(
+    "tail",
+    [
+        pytest.param(b"", id="end-after-ei"),
+        pytest.param(b"\n", id="newline-after-ei"),
+        pytest.param(b"\nQ\n", id="operator-after-ei"),
+    ],
+)
 def test_inline_image_at_end_of_stream(tail):
     # An inline image whose `EI` marker is the very end of the content stream
     # (no trailing whitespace or operator) must not raise (#3468).
@@ -1804,11 +1948,15 @@ def test_content_stream_replicate__raw_data():
 @pytest.mark.parametrize(
     ("input_bytes", "expected_output"),
     [
-        (b"Hello", "Hello"),
-        (b"", ""),
-        (b"PDF 1.7 Specification", "PDF 1.7 Specification"),
-        (b"Test 123", "Test 123"),
-        (b"\x18\x19\x80\x84\xa0", "\u02d8\u02c7\u2022\u2014\u20ac"),
+        pytest.param(b"Hello", "Hello", id="ascii-word"),
+        pytest.param(b"", "", id="empty"),
+        pytest.param(b"PDF 1.7 Specification", "PDF 1.7 Specification", id="ascii-sentence"),
+        pytest.param(b"Test 123", "Test 123", id="ascii-with-digits"),
+        pytest.param(
+            b"\x18\x19\x80\x84\xa0",
+            "\u02d8\u02c7\u2022\u2014\u20ac",
+            id="bytes-mapped-to-non-ascii",
+        ),
     ],
 )
 def test_decode_pdfdocencoding_success(input_bytes, expected_output):
@@ -1823,11 +1971,11 @@ def test_decode_pdfdocencoding_success(input_bytes, expected_output):
 @pytest.mark.parametrize(
     ("input_bytes", "expected_start"),
     [
-        (b"He\x7flo", 2),
-        (b"\x7f", 0),
-        (b"Start\x7fEnd", 5),
-        (b"ABC\x00XYZ", 3),
-        (b"A\x9fB\xadC", 1),
+        pytest.param(b"He\x7flo", 2, id="del-inside-word"),
+        pytest.param(b"\x7f", 0, id="del-only"),
+        pytest.param(b"Start\x7fEnd", 5, id="del-between-words"),
+        pytest.param(b"ABC\x00XYZ", 3, id="nul"),
+        pytest.param(b"A\x9fB\xadC", 1, id="first-of-two-unassigned"),
     ],
 )
 def test_decode_pdfdocencoding_raises_error(input_bytes, expected_start):
