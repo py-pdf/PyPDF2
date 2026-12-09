@@ -57,8 +57,8 @@ class TextStateParams:
 
     def __post_init__(self) -> None:
         if isinstance(self.value, bytes):
-            self._raw_chars, encoded_text = self.font.decode(self.value)
-            self.text = "".join(self.font.character_map.get(x, x) for x in encoded_text)
+            self._raw_chars = self.font.decode(self.value)
+            self.text = "".join(self.font.get_unicode_characters(self._raw_chars))
         else:
             self.text = self.value
 

@@ -211,7 +211,8 @@ def _count_codes(operand: str | bytes, text: str, font: Font) -> tuple[int, int]
 
     Args:
         operand: The string operand as found in the content stream.
-        text: The operand decoded with the font encoding.
+        text: The character codes of the operand, or the operand itself if it
+            is a str.
         font: The font used to show the string.
 
     Returns:
@@ -251,15 +252,14 @@ def get_text_operands(
     width_cache: dict[str, float] = {}
     m = mult(tm_matrix, cm_matrix)
     orientation = orient(m)
-    raw_characters: str = ""
     if orientation in orientations and len(operands) > 0:
         if isinstance(operands[0], str):
             text = operands[0]
             is_str_operands = True
         else:
-            raw_characters, text = font.decode(operands[0])
+            text = font.decode(operands[0])
         glyph_count, space_count = _count_codes(operands[0], text, font)
-        for char in (raw_characters or text):
+        for char in text:
             if char == font.space_char:
                 widths += font.space_width
             else:
@@ -277,13 +277,13 @@ def get_display_str(
     tm_matrix: list[float],
     font_resource: DictionaryObject | None,
     font: Font,
-    text_operands: str,
+    codes: str,
     font_size: float,
     rtl_dir: bool,
     visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None
 ) -> tuple[str, bool, str]:
     """
-    Add the characters of ``text_operands`` to ``text`` in display order.
+    Add the text of the character ``codes`` to ``text`` in display order.
 
     Returns:
         A tuple containing the current text run, its direction, and any text runs completed
@@ -291,7 +291,7 @@ def get_display_str(
 
     """
     # "\u0590 - \u08FF \uFB50 - \uFDFF"
-    characters = [font.character_map.get(raw_character, raw_character) for raw_character in text_operands]
+    characters = font.get_unicode_characters(codes)
     if not rtl_dir and not (CUSTOM_RTL_MIN and CUSTOM_RTL_MAX):
         # Without a right-to-left character, all characters are appended in order.
         appended_text = "".join(characters)
