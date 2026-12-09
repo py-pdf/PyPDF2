@@ -225,6 +225,11 @@ class ArrayObject(list[Any], PdfObject):
         """
         return hash((self.__class__, tuple(x.hash_bin() for x in self)))
 
+    def hash_value_data(self) -> bytes:
+        stream = BytesIO()
+        self.write_to_stream(stream)
+        return stream.getvalue()
+
     def items(self) -> Iterable[Any]:
         """Emulate DictionaryObject.items for a list (index, object)."""
         return enumerate(self)
@@ -567,6 +572,11 @@ class DictionaryObject(dict[Any, Any], PdfObject):
         return hash(
             (self.__class__, tuple(((k, v.hash_bin()) for k, v in self.items())))
         )
+
+    def hash_value_data(self) -> bytes:
+        stream = BytesIO()
+        self.write_to_stream(stream)
+        return stream.getvalue()
 
     def raw_get(self, key: Any) -> Any:
         return dict.__getitem__(self, key)

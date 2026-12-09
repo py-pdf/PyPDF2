@@ -616,6 +616,9 @@ class ByteStringObject(bytes, PdfObject):
         """
         return hash((self.__class__, bytes(self)))
 
+    def hash_value_data(self) -> bytes:
+        return bytes(self)
+
     @property
     def original_bytes(self) -> bytes:
         """For compatibility with TextStringObject.original_bytes."""
@@ -712,6 +715,9 @@ class TextStringObject(str, PdfObject):  # noqa: SLOT000
 
         """
         return hash((self.__class__, self.original_bytes))
+
+    def hash_value_data(self) -> bytes:
+        return self.get_encoded_bytes()
 
     @property
     def original_bytes(self) -> bytes:
