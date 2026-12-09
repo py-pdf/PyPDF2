@@ -223,6 +223,28 @@ def prepare_cm(ft: DictionaryObject) -> bytes:
         cm = b"beginbfrange\n<0000> <0001> <0000>\nendbfrange"
     if isinstance(cm, str):
         cm = cm.encode()
+
+    # Estimate the required amount of structural items to decide whether
+    # the actual splitting makes sense.
+    structural_items = (
+        # Regular split later on.
+        cm.count(b"<")
+        # Replacements at the end.
+        + cm.count(b"\n")
+        + cm.count(b"\r")
+        + cm.count(b"]")
+        # Replacements at the beginning.
+        + 2 * (
+            cm.count(b"beginbfchar")
+            + cm.count(b"endbfchar")
+            + cm.count(b"beginbfrange")
+            + cm.count(b"endbfrange")
+            + cm.count(b"<<")
+            + cm.count(b">>")
+        )
+    )
+    _check_cmap_preparation_size(structural_items)
+
     # we need to prepare cm before due to missing return line in pdf printed
     # to pdf from word
     cm = (
@@ -297,10 +319,20 @@ MAX_CMAP_STRING_BYTES = 512
 MAX_CMAP_CODE_BYTES_LIMIT = MAX_CMAP_CODE_BYTES * 2
 MAX_CMAP_STRING_BYTES_LIMIT = MAX_CMAP_STRING_BYTES * 2
 
+# ~2 structural tokens per mapping, plus CMap header/footer allowance.
+MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS = MAPPING_DICTIONARY_SIZE_LIMIT * 2 + 64
+
 
 def _check_mapping_size(size: int) -> None:
     if size > MAPPING_DICTIONARY_SIZE_LIMIT:
         raise LimitReachedError(f"Maximum /ToUnicode size limit reached: {size} > {MAPPING_DICTIONARY_SIZE_LIMIT}.")
+
+
+def _check_cmap_preparation_size(size: int) -> None:
+    if size > MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS:
+        raise LimitReachedError(
+            f"Maximum /ToUnicode preparation limit reached: {size} > {MAX_CMAP_PREPARATION_STRUCTURAL_ITEMS}."
+        )
 
 
 def _check_token_length(token: bytes, limit: int) -> None:
@@ -568,6 +600,7 @@ def _derive_encoding_from_type1_font_file(font_data: bytes) -> dict[int, str]:
     if len(encoding_part) < 2:
         return embedded_font_encoding
     txt = encoding_part[1]  # To get the encoding part
+
     lines = txt.replace(b"\r", b"\n").split(b"\n")
     for li in lines:
         # A line should be of format 'dup 63 /question put'

@@ -295,10 +295,11 @@ def test_matrix_multiply(a, b, expected):
     assert matrix_multiply(a, b) == expected
 
 
-def test_mark_location():
+def test_mark_location(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     stream = io.BytesIO(b"abde" * 6000)
     mark_location(stream)
-    Path("pypdf_pdfLocation.txt").unlink()  # cleanup
+    assert (tmp_path / "pypdf_pdfLocation.txt").is_file()
 
 
 def test_deprecate_no_replacement():

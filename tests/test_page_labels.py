@@ -18,6 +18,7 @@ from pypdf._page_labels import (
     nums_insert,
     nums_next,
 )
+from pypdf.constants import PageLabelStyle
 from pypdf.generic import (
     ArrayObject,
     DictionaryObject,
@@ -811,6 +812,63 @@ def _build_kid_with(*, first, last, key, value) -> DictionaryObject:
 
 def _build_kids_tree(*kids: PdfObject) -> DictionaryObject:
     return DictionaryObject({NameObject("/Kids"): ArrayObject(kids)})
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["single-level", "nested"])
+def test_set_page_label__kids_tree(nested: bool) -> None:
+    source = PdfWriter()
+    for _ in range(6):
+        source.add_blank_page(width=72, height=72)
+
+    first = _build_kid(first=0, last=0, nums=[0, _build_label(style="/r")])
+    first[NameObject("/Nums")] = source._add_object(first["/Nums"])
+    middle = _build_kid(
+        first=2, last=3, nums=[2, _build_label(style="/D", prefix="Body-"), 3, _build_label(style="/R")]
+    )
+    last = _build_kid(first=4, last=4, nums=[4, _build_label(style="/A", prefix="App-", start=3)])
+    kids = [source._add_object(kid) for kid in (first, middle, last)]
+    if nested:
+        kids[:2] = [source._add_object(_build_kid(first=0, last=3, kids=kids[:2]))]
+    source.root_object[NameObject("/PageLabels")] = source._add_object(
+        DictionaryObject({NameObject("/Kids"): source._add_object(ArrayObject(kids))})
+    )
+    stream = BytesIO()
+    source.write(stream)
+    reader = PdfReader(stream)
+    assert reader.page_labels == ["i", "ii", "Body-1", "I", "App-C", "App-D"]
+
+    writer = PdfWriter(clone_from=reader)
+    writer.set_page_label(2, 3, PageLabelStyle.DECIMAL, start=10)
+    edited = BytesIO()
+    writer.write(edited)
+    result = PdfReader(edited)
+
+    assert result.page_labels == ["i", "ii", "10", "11", "App-C", "App-D"]
+    page_labels = result.root_object["/PageLabels"]
+    assert isinstance(page_labels, DictionaryObject)
+    assert "/Nums" in page_labels
+    assert "/Kids" not in page_labels
+
+
+def test_set_page_label__cyclic_kids_tree() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    kids = ArrayObject()
+    labels = DictionaryObject({NameObject("/Kids"): kids})
+    labels_ref = writer._add_object(labels)
+    kids.append(labels_ref)
+    writer.root_object[NameObject("/PageLabels")] = labels_ref
+
+    writer.set_page_label(0, 0, PageLabelStyle.DECIMAL)
+
+    stream = BytesIO()
+    writer.write(stream)
+    result = PdfReader(stream)
+    assert result.page_labels == ["1"]
+    page_labels = result.root_object["/PageLabels"]
+    assert isinstance(page_labels, DictionaryObject)
+    assert "/Nums" in page_labels
+    assert "/Kids" not in page_labels
 
 
 _DECIMAL_KID = _build_kid(first=0, last=30, nums=[0, _build_label(style="/D")])

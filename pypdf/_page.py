@@ -1896,7 +1896,7 @@ class PageObject(DictionaryObject):
         obj: DictionaryObject,
         pdf: Any,
         orientations: tuple[int, ...] = (0, 90, 180, 270),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         content_key: str | None = PageAttributes.CONTENTS,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
@@ -1933,8 +1933,8 @@ class PageObject(DictionaryObject):
                     font_resource_object = cast(DictionaryObject, font_resources_dict[font_resource].get_object())
                     font_resources[font_resource] = font_resource_object
                     fonts[font_resource] = Font.from_font_resource(font_resource_object)
-                    # Override space width, if applicable
-                    if fonts[font_resource].character_widths.get(fonts[font_resource].space_char, 0) == 0:
+                    # Override space width, if the user supplied a space_width value
+                    if isinstance(space_width, (float, int)):
                         fonts[font_resource].space_width = space_width
                 except (AttributeError, TypeError):
                     pass
@@ -1972,15 +1972,13 @@ class PageObject(DictionaryObject):
                 extractor.process_operation(b"T*", [])
                 extractor.process_operation(b"Tj", operands[2:])
             elif operator == b"TJ":
-                # The space width may be smaller than the font width, so the width should be 95%.
-                _confirm_space_width = extractor._space_width * 0.95
                 if operands and isinstance(operands[0], ArrayObject):
                     for op in operands[0]:
                         # A name is a str too, but not text to show
                         if isinstance(op, (str, bytes)) and not isinstance(op, NameObject):
                             extractor.process_operation(b"Tj", [op])
                         if isinstance(op, (int, float, NumberObject, FloatObject)):
-                            extractor.process_tj_offset(float(op), _confirm_space_width)
+                            extractor.process_tj_offset(float(op))
             elif operator == b"TD" and len(operands) >= 2:
                 # a non-numeric ty leaves the leading unchanged, like a non-numeric TL
                 if isinstance(operands[1], (int, float)):
@@ -2061,7 +2059,7 @@ class PageObject(DictionaryObject):
         resources_dict: DictionaryObject,
         operands: Any,
         orientations: tuple[int, ...] = (0, 90, 180, 270),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None = None,
@@ -2221,7 +2219,7 @@ class PageObject(DictionaryObject):
         self,
         *args: Any,
         orientations: int | tuple[int, ...] = (0, 90, 180, 270),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None = None,
@@ -2252,8 +2250,7 @@ class PageObject(DictionaryObject):
                 note: currently only 0 (up),90 (turned left), 180 (upside down),
                 270 (turned right)
                 Silently ignored in "layout" mode.
-            space_width: force default space width
-                if not extracted from font (default: 200)
+            space_width: override default space width
                 Silently ignored in "layout" mode.
             visitor_operand_before: function to be called before processing an operation.
                 It has four arguments: operator, operand-arguments,
@@ -2358,7 +2355,7 @@ class PageObject(DictionaryObject):
         self,
         xform: EncodedStreamObject,
         orientations: tuple[int, ...] = (0, 90, 270, 360),
-        space_width: float = 200.0,
+        space_width: float | None = None,
         visitor_operand_before: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_operand_after: Callable[[Any, Any, Any, Any], None] | None = None,
         visitor_text: Callable[[Any, Any, Any, Any, Any], None] | None = None,
@@ -2372,7 +2369,7 @@ class PageObject(DictionaryObject):
         Args:
             xform:
             orientations:
-            space_width:  force default space width (if not extracted from font (default 200)
+            space_width: override default space width
             visitor_operand_before:
             visitor_operand_after:
             visitor_text:

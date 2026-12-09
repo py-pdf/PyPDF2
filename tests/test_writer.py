@@ -55,6 +55,41 @@ from .test_images import image_similarity
 GHOSTSCRIPT_BINARY = shutil.which("gs")
 
 
+def _generation_collision_pdf() -> BytesIO:
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Refs [5 0 R 5 1 R] >>",
+        5: b"<< /Title (generation zero) >>",
+    }
+    data = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for number, body in objects.items():
+        offsets[number] = len(data)
+        data.extend(f"{number} 0 obj\n".encode())
+        data.extend(body)
+        data.extend(b"\nendobj\n")
+
+    first_xref = len(data)
+    data.extend(b"xref\n0 6\n")
+    for number in range(6):
+        if number in offsets:
+            data.extend(f"{offsets[number]:010d} 00000 n \n".encode())
+        else:
+            data.extend(b"0000000000 65535 f \n")
+    data.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\n")
+    data.extend(f"startxref\n{first_xref}\n%%EOF\n".encode())
+
+    second_offset = len(data)
+    data.extend(b"5 1 obj\n<< /Title (generation one) >>\nendobj\n")
+    second_xref = len(data)
+    data.extend(b"xref\n0 1\n0000000000 65535 f \n5 1\n")
+    data.extend(f"{second_offset:010d} 00001 n \n".encode())
+    data.extend(f"trailer\n<< /Size 6 /Root 1 0 R /Prev {first_xref} >>\n".encode())
+    data.extend(f"startxref\n{second_xref}\n%%EOF\n".encode())
+    return BytesIO(data)
+
+
 def _get_write_target(convert) -> Any:
     if convert is BytesIO:
         return BytesIO()
@@ -86,6 +121,32 @@ def test_writer_clone():
     writer = PdfWriter(clone_from=src)
     assert len(writer.pages) == 4
     assert isinstance(writer.pages[0], PageObject)
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("use_clone_from", [True, False], ids=("clone-from", "append"))
+def test_writer_clone__preserves_object_generation(strict, use_clone_from):
+    reader = PdfReader(_generation_collision_pdf(), strict=strict)
+    source_references = reader.pages[0]["/Refs"]
+    assert [(reference.idnum, reference.generation) for reference in source_references] == [(5, 0), (5, 1)]
+    assert [reference.get_object()["/Title"] for reference in source_references] == [
+        "generation zero",
+        "generation one",
+    ]
+
+    if use_clone_from:
+        writer = PdfWriter(clone_from=reader)
+    else:
+        writer = PdfWriter()
+        writer.append(reader)
+    output = BytesIO()
+    writer.write(output)
+
+    references = PdfReader(output, strict=strict).pages[0]["/Refs"]
+    assert [reference.get_object()["/Title"] for reference in references] == [
+        "generation zero",
+        "generation one",
+    ]
 
 
 def test_clone_metadata():
@@ -2661,6 +2722,45 @@ def test_update_form_fields(caplog, tmp_path):
     Path(write_data_here).unlink()
 
 
+def test_update_form_fields__flatten_only_keeps_btn_value():
+    """
+    Regression test for issue #4526.
+    Flattening with value=None must leave the current button state
+    untouched (/V and /AS preserved).
+    """
+    # Checkbox: tick it, then flatten without providing a new value.
+    writer = PdfWriter(clone_from=RESOURCE_ROOT / "pdflatex-forms.pdf")
+    writer.update_page_form_field_values(writer.pages[0], {"Check": "/Yes"}, auto_regenerate=False)
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+    flds = PdfReader(stream).get_fields()
+    assert flds["Check"]["/V"] == "/Yes"
+    assert flds["Check"].indirect_reference.get_object()["/AS"] == "/Yes"
+    stream.seek(0)
+
+    writer = PdfWriter(clone_from=stream)
+    writer.update_page_form_field_values(writer.pages[0], {"Check": None}, flatten=True)
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+    flds = PdfReader(stream).get_fields()
+    assert flds["Check"]["/V"] == "/Yes"
+    assert flds["Check"].indirect_reference.get_object()["/AS"] == "/Yes"
+
+    # Radio button: the selected option must be preserved as well.
+    writer = PdfWriter(clone_from=RESOURCE_ROOT / "FormTestFromOo.pdf")
+    writer.update_page_form_field_values(writer.pages[0], {"RadioGroup1": "/2"}, auto_regenerate=False)
+    writer.update_page_form_field_values(writer.pages[0], {"RadioGroup1": None}, flatten=True)
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+    flds = PdfReader(stream).get_fields()
+    assert flds["RadioGroup1"]["/V"] == "/2"
+    assert flds["RadioGroup1"]["/Kids"][0].get_object()["/AS"] == "/Off"
+    assert flds["RadioGroup1"]["/Kids"][1].get_object()["/AS"] == "/2"
+
+
 def test_add_apstream_object():
     writer = PdfWriter()
     page = writer.add_blank_page(1000, 1000)
@@ -4009,6 +4109,7 @@ def test_compress_identical_objects__keeps_encryption():
     assert reader.pages[0].extract_text().startswith("The Crazy Ones")
 
 
+@pytest.mark.samples
 @pytest.mark.parametrize(
     "pdf_path",
     [
@@ -4347,8 +4448,7 @@ def test_writer_reader_attribute_always_present():
 def test_id_translated_holds_the_source_document():
     """
     Each `_id_translated` entry keeps the source document alive under a
-    "PreventGC" key alongside the integer idnum mappings, so the mapping is
-    keyed by `int | str` rather than by `int` alone.
+    "PreventGC" key alongside the `(idnum, generation)` mappings.
     """
     source = PdfWriter()
     source.add_blank_page(72, 72)
@@ -4362,9 +4462,8 @@ def test_id_translated_holds_the_source_document():
     assert writer._id_translated
     for translated in writer._id_translated.values():
         assert translated["PreventGC"] is not None
-        # The remaining entries are the idnum -> idnum mappings.
         assert all(
-            isinstance(value, int)
+            isinstance(key, tuple) and len(key) == 2 and isinstance(value, int)
             for key, value in translated.items()
             if key != "PreventGC"
         )
@@ -5703,3 +5802,52 @@ def test_merge_page__annotations_maximum_per_page() -> None:
         match=r"^Maximum annotations per page exceeded: 15 > 5\.$",
     ):
         left_page.merge_page(right.pages[0])
+
+
+@pytest.mark.parametrize(
+    ("method_name", "extra_parameters"),
+    [
+        pytest.param("append", (), id="append"),
+        pytest.param("merge", (None, ), id="merge")
+    ]
+)
+def test_get_filtered_outline__outline_maximum_entries(method_name: str, extra_parameters: tuple[Any]) -> None:
+    source = PdfWriter()
+    source.add_blank_page(72, 72)
+    for i in range(20):
+        source.add_outline_item(title=f"o{i}", page_number=0)
+    buffer = BytesIO()
+    source.write(buffer)
+    reader = PdfReader(BytesIO(buffer.getvalue()))
+
+    writer = PdfWriter()
+    method = getattr(writer, method_name)
+    with apply_configuration(outline_maximum_entries=5), pytest.raises(
+            LimitReachedError, match=r"^Maximum outline entry limit reached: 6 > 5\.$",
+    ):
+        method(*extra_parameters, fileobj=reader)
+
+
+@pytest.mark.parametrize(
+    ("method_name", "extra_parameters"),
+    [
+        pytest.param("append", (), id="append"),
+        pytest.param("merge", (None, ), id="merge")
+    ]
+)
+def test_get_filtered_outline__outline_maximum_depth(method_name: str, extra_parameters: tuple[Any]) -> None:
+    source = PdfWriter()
+    source.add_blank_page(72, 72)
+    root = source.add_outline_item(title="root", page_number=0)
+    mid = source.add_outline_item(title="mid", page_number=0, parent=root)
+    source.add_outline_item(title="deep", page_number=0, parent=mid)
+    buffer = BytesIO()
+    source.write(buffer)
+    reader = PdfReader(BytesIO(buffer.getvalue()))
+
+    writer = PdfWriter()
+    method = getattr(writer, method_name)
+    with apply_configuration(outline_maximum_depth=1), pytest.raises(
+            LimitReachedError, match=r"^Maximum outline depth reached: 2 > 1\.$",
+    ):
+        method(*extra_parameters, fileobj=reader)

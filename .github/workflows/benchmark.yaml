@@ -20,7 +20,7 @@ jobs:
         include:
           - python-version: '3.x'
             name: 'CPython'
-          - python-version: 'pypy3.12'
+          - python-version: 'pypy3.12-v8.0.1'
             name: 'PyPy'
     permissions:
       contents: write  # Write the results to the branch.
