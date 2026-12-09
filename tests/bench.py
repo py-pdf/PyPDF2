@@ -200,6 +200,8 @@ def image_new_property(data):
     ]
     assert len(reader.pages[0].images.items()) == 36
     assert reader.pages[0].images[0].name == "I0.png"
+    for image in reader.pages[0].images:
+        _ = image.image
     assert len(reader.pages[0].images[-1].data) > 10000
     assert reader.pages[0].images["/TPL1", "/Image5"].image.format == "JPEG"
     assert (
@@ -229,7 +231,8 @@ def test_image_new_property_performance(benchmark):
 
 def image_extraction(data):
     reader = PdfReader(data)
-    list(reader.pages[0].images)
+    for image in reader.pages[0].images:
+        _ = image.image
 
 
 @pytest.mark.enable_socket

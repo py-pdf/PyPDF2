@@ -969,15 +969,15 @@ def test_replace_image(tmp_path, monkeypatch):
     # extra tests for coverage
     with pytest.raises(TypeError) as exc:
         reader.pages[0].images[0].replace(img)
-    assert exc.value.args[0] == "Cannot update an image not belonging to a PdfWriter."
+    assert exc.value.args[0] == "Cannot replace an image not belonging to a PdfWriter."
     i = writer.pages[0].images[0]
     with pytest.raises(TypeError) as exc:
         i.replace(reader.pages[0].images[0])  # missing .image
     assert exc.value.args[0] == "new_image shall be a PIL Image"
-    i.indirect_reference = None  # to behave like an inline image
+    i._indirect_reference = None  # to behave like an inline image
     with pytest.raises(TypeError) as exc:
         i.replace(reader.pages[0].images[0].image)
-    assert exc.value.args[0] == "Cannot update an inline image."
+    assert exc.value.args[0] == "Cannot replace an inline image."
 
     import pypdf  # noqa: PLC0415
 
@@ -1013,7 +1013,7 @@ def test_inline_images():
 
     with pytest.raises(TypeError) as exc:
         reader.pages[0].images[0].replace(img_ref)
-    assert exc.value.args[0] == "Cannot update an inline image."
+    assert exc.value.args[0] == "Cannot replace an inline image."
 
     _a = {}
     for x, y in reader.pages[2].images[0:-2].items():
@@ -1025,6 +1025,8 @@ def test_inline_images():
     name = "iss2598c.pdf"  # test data also used in test_images.py/test_inline_image_extraction()
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     assert len(reader.pages[0].images) == 3
+    for image in reader.pages[0].images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket

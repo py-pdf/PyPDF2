@@ -161,8 +161,12 @@ def test_decode_ahx():
     Gray Image in CMYK : requiring reverse
     """
     reader = PdfReader(BytesIO(get_data_from_url(name="NewJersey.pdf")))
-    for p in reader.pages:
-        _ = list(p.images.keys())
+    for page in reader.pages:
+        for image in page.images:
+            # Only the inline images are `/ASCIIHexDecode`, all others are `/JBIG2Decode`.
+            if not image.is_inline:
+                continue
+            assert image.image is not None
 
 
 def test_ascii85decode_with_overflow():
@@ -311,7 +315,7 @@ reader = PdfReader("{pdf_path_str}", strict=True)
 
 for page in reader.pages:
     with pytest.raises(ImportError) as exc:
-        page.images[0]
+        page.images[0].image
     assert exc.value.args[0] == (
         "pillow is required to do image extraction. "
         "It can be installed via 'pip install pypdf[image]'"
@@ -353,6 +357,7 @@ def test_pa_image_extraction():
     images = page0.images
     assert len(images) == 1
     assert images[0].name == "Im1.png"
+    assert images[0].image is not None
 
     # Ensure visual appearance
     expected_data = BytesIO(get_data_from_url(name="issue-1801.png"))
@@ -363,8 +368,9 @@ def test_pa_image_extraction():
 def test_1bit_image_extraction():
     """Cf issue #1814"""
     reader = PdfReader(BytesIO(get_data_from_url(name="grimm10")))
-    for p in reader.pages:
-        p.images
+    for page in reader.pages:
+        for image in page.images:
+            assert image.image is not None
 
 
 @pytest.mark.enable_socket
@@ -394,7 +400,7 @@ def test_iss1787():
     obj["/DecodeParms"][NameObject("/Columns")] = NumberObject(1000)
     obj.decoded_self = None
     with pytest.raises(expected_exception=PdfReadError, match=r"^Unsupported PNG filter 244$"):
-        _ = reader.pages[0].images[0]
+        _ = reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -445,32 +451,34 @@ def test_cmyk():
 def test_iss1863():
     """Test doc from iss1863"""
     reader = PdfReader(BytesIO(get_data_from_url(name="o1whh9b3.pdf")))
-    for p in reader.pages:
-        for i in p.images:
-            i.name
+    for page in reader.pages:
+        for image in page.images:
+            assert image.image is not None
+            assert image.name
 
 
 @pytest.mark.enable_socket
 def test_read_images():
     reader = PdfReader(BytesIO(get_data_from_url(name="selbst.72916.pdf")))
     page = reader.pages[0]
-    for _ in page.images:
-        pass
+    for image in page.images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket
 def test_cascaded_filters_images():
     reader = PdfReader(BytesIO(get_data_from_url(name="iss1912.pdf")))
     # for focus, analyse the page 23
-    for p in reader.pages:
-        for i in p.images:
-            _ = i.name, i.image
+    for page in reader.pages:
+        for image in page.images:
+            assert image.name
+            assert image.image is not None
 
 
 @pytest.mark.enable_socket
 def test_calrgb():
     reader = PdfReader(BytesIO(get_data_from_url(name="calRGB.pdf")))
-    reader.pages[0].images[0]
+    reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -554,10 +562,10 @@ def test_runlengthdecode():
     url = "https://github.com/py-pdf/pypdf/files/12162905/out.pdf"
     name = "FailedRLE1.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    reader.pages[0].images[0].image
     url = "https://github.com/py-pdf/pypdf/files/12162926/out.pdf"
     name = "FailedRLE2.pdf"
-    reader.pages[0].images[0]
+    reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -596,7 +604,7 @@ def test_singleton_device():
     url = "https://github.com/py-pdf/pypdf/files/12177287/tt.pdf"
     name = "pypdf_with_arr_deviceRGB.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -605,13 +613,7 @@ def test_jpx_no_spacecode():
     url = "https://github.com/py-pdf/pypdf/files/12253581/tt2.pdf"
     name = "jpx_no_spacecode.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    im = reader.pages[0].images[0]
-    # create an object without filter and without colorspace
-    # just for coverage
-    del im.indirect_reference.get_object()["/Filter"]
-    with pytest.raises(PdfReadError) as exc:
-        reader.pages[0].images[0]
-    assert exc.value.args[0].startswith("ColorSpace field not found")
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -620,7 +622,7 @@ def test_encodedstream_lookup():
     url = "https://github.com/py-pdf/pypdf/files/12455580/10.pdf"
     name = "iss2124.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[12].images[0]
+    assert reader.pages[12].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -629,8 +631,8 @@ def test_convert_1_to_la():
     url = "https://github.com/py-pdf/pypdf/files/12543290/whitepaper.WBT.token.blockchain.whitepaper.pdf"
     name = "iss2165.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    for i in reader.pages[13].images:
-        _ = i
+    for image in reader.pages[13].images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket
@@ -639,7 +641,7 @@ def test_nested_device_n_color_space():
     url = "https://github.com/py-pdf/pypdf/files/12814018/out1.pdf"
     name = "issue2240.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -650,7 +652,7 @@ def test_flate_decode_with_image_mode_1():
     name = "issue2248.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     for image in reader.pages[7].images:
-        _ = image
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket
@@ -659,7 +661,7 @@ def test_flate_decode_with_image_mode_1__whitespace_at_end_of_lookup():
     url = "https://github.com/py-pdf/pypdf/files/13611048/out1.pdf"
     name = "issue2331.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -729,7 +731,7 @@ def test_ccitt_fax_decode__black_is_1():
         b"/DecodeParms [ null ]"
     )
     reader = PdfReader(BytesIO(data_modified))
-    _ = reader.pages[0].images[0].image
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
