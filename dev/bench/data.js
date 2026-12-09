@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796809851647,
+  "lastUpdate": 1796810006231,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -186985,6 +186985,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.04239729842862422",
             "extra": "mean: 830.2313232000188 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "149895554+Giriprasada@users.noreply.github.com",
+            "name": "GIRI PRASAD A",
+            "username": "Giriprasada"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7a614d43ef812064c67d2ff709b4c374f61ea280",
+          "message": "ROB: Harden XRefStm seek and short /W parsing (#4587)\n\nNegative /XRefStm offsets warn and continue; short /W arrays raise PdfReadError instead of AssertionError.",
+          "timestamp": "2026-12-09T10:48:33+01:00",
+          "tree_id": "8e43ee3f7ce9ee0ee58969ed10f23c5c6d2f2301",
+          "url": "https://github.com/py-pdf/pypdf/commit/7a614d43ef812064c67d2ff709b4c374f61ea280"
+        },
+        "date": 1796809989217,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 39.52815705157561,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011297742564681058",
+            "extra": "mean: 25.298422051279 msec\nrounds: 39"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 27.15176981923353,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011325763271183151",
+            "extra": "mean: 36.8300116956512 msec\nrounds: 23"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.2142083299788107,
+            "unit": "iter/sec",
+            "range": "stddev: 0.028623903932409645",
+            "extra": "mean: 823.5818972000061 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 33.98604919128005,
+            "unit": "iter/sec",
+            "range": "stddev: 0.017646812110455365",
+            "extra": "mean: 29.42383783333587 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.2446872493735329,
+            "unit": "iter/sec",
+            "range": "stddev: 0.10330933286345725",
+            "extra": "mean: 4.08684965220001 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.1620141252559353,
+            "unit": "iter/sec",
+            "range": "stddev: 0.034796706102237604",
+            "extra": "mean: 860.5747367999925 msec\nrounds: 5"
           }
         ]
       }
