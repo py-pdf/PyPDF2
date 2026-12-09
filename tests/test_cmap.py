@@ -1458,4 +1458,3 @@ def test_parse_embedded_cmap__skips_invalid_codespace_range() -> None:
         "codespacerange": {b"\x00\x00": b"\xff\xff"},
         "mappings": {"\x01": "A"},
     }
-
