@@ -544,17 +544,6 @@ class ImageFile:
         )
 
         assert extension is not None
-
-        # Preserve the original filename stem.
-        if self._image_data is None:
-            old_extension = self._load().extension
-        else:
-            old_extension = self._image_data.extension
-
-        if not self._name_stem:
-            old_name = f"{self._name_stem}{old_extension}"
-            self._name_stem = old_name[:old_name.rfind(".")]
-
         self._image_data = _ImageData(
             extension=extension,
             data=byte_stream,

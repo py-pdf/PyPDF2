@@ -1301,3 +1301,13 @@ def test_images__inline_image_names_are_not_compared_one_by_one():
     assert identifiers == ["/Im0", *(f"~{i}~" for i in range(200))]
     # Comparing each name with all names before it takes 200 * 199 / 2 = 19,900 comparisons.
     assert comparisons_while_listing < 200
+
+
+def test_image_file__stream__error_cases() -> None:
+    image_file = ImageFile(_is_inline=True)
+    with pytest.raises(ValueError, match=r"^Inline image data is missing\.$"):
+        _ = image_file._stream
+
+    image_file = ImageFile(_is_inline=False)
+    with pytest.raises(ValueError, match=r"^Image indirect reference is missing\.$"):
+        _ = image_file._stream
