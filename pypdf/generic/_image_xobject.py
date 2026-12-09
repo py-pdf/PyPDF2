@@ -651,7 +651,8 @@ def _get_mode_and_invert_color(
 ) -> tuple[ImageMode, bool]:
     bits_per_component = x_object.get(ImageAttributes.BITS_PER_COMPONENT)
     if bits_per_component is None:
-        # ISO 32000-2, Table 87: image masks use one bit per sample and may omit /BitsPerComponent.
+        # ISO 32000-2, Table 87: /BitsPerComponent defaults to 1
+        # for image masks and 8 for other image XObjects.
         image_mask_flag = x_object.get(ImageAttributes.IMAGE_MASK, NullObject()).get_object()
         bits_per_component = 1 if isinstance(image_mask_flag, BooleanObject) and image_mask_flag.value else 8
     if (
