@@ -172,7 +172,8 @@ def test_apply_configuration__nested() -> None:
 def test_apply_configuration__exception() -> None:
     configuration = get_configuration()
 
-    with pytest.raises(RuntimeError), apply_configuration(page_tree_maximum_entries=42):
+    # Raise inside apply_configuration to check that it restores the configuration afterwards.
+    with pytest.raises(RuntimeError), apply_configuration(page_tree_maximum_entries=42):  # noqa: PT012
         assert get_configuration().page_tree_maximum_entries == 42
         raise RuntimeError
 
@@ -183,7 +184,8 @@ def test_apply_configuration__nested_exception() -> None:
     configuration = get_configuration()
 
     with apply_configuration(page_tree_maximum_entries=42):
-        with pytest.raises(RuntimeError), apply_configuration(page_tree_maximum_entries=99):
+        # Raise inside apply_configuration to check that it restores the configuration afterwards.
+        with pytest.raises(RuntimeError), apply_configuration(page_tree_maximum_entries=99):  # noqa: PT012
             assert get_configuration().page_tree_maximum_entries == 99
             raise RuntimeError
 

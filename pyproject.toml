@@ -182,7 +182,6 @@ ignore = [
     "PERF203", # `try`-`except` within a loop incurs performance overhead
     "PLW1510", # `subprocess.run` without explicit `check` argument
     "PLW2901", # `with` statement variable `img` overwritten by assignment target
-    "PT012",   # `pytest.raises()` block should contain a single simple statement
     "PTH123",  # `open()` should be replaced by `Path.open()`
     "RUF001",  # Detect confusable Unicode-to-Unicode units. Introduces bugs
     "RUF002",  # Detect confusable Unicode-to-Unicode units. Introduces bugs

@@ -414,88 +414,70 @@ def test_get_metadata(url, name, expected_metadata):
 
 @pytest.mark.enable_socket
 @pytest.mark.parametrize(
-    ("url", "name", "strict", "exception"),
+    ("url", "name", "strict"),
     [
         (
             "https://github.com/user-attachments/files/16624503/tika-938702.pdf",
             "tika-938702.pdf",
             False,
-            None,  # iss #1090 is now fixed
         ),
         (
             "https://github.com/user-attachments/files/18381715/tika-942358.pdf",
             "tika-942358.pdf",
             False,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381684/tika-911260.pdf",
             "tika-911260.pdf",
             False,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381766/tika-992472.pdf",
             "tika-992472.pdf",
             False,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381756/tika-978477.pdf",
             "tika-978477.pdf",
             False,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381731/tika-960317.pdf",
             "tika-960317.pdf",
             False,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381701/tika-930513.pdf",
             "tika-930513.pdf",
             False,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381691/tika-918113.pdf",
             "tika-918113.pdf",
             True,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381711/tika-940704.pdf",
             "tika-940704.pdf",
             True,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381752/tika-976488.pdf",
             "tika-976488.pdf",
             True,
-            None,
         ),
         (
             "https://github.com/user-attachments/files/18381716/tika-948176.pdf",
             "tika-948176.pdf",
             True,
-            None,
         ),
     ],
 )
-def test_extract_text(url, name, strict, exception):
+def test_extract_text(url, name, strict):
     data = BytesIO(get_data_from_url(url=url, name=name))
     reader = PdfReader(data, strict=strict)
-    if not exception:
-        for page in reader.pages:
-            page.extract_text()
-    else:
-        exc, exc_text = exception
-        with pytest.raises(exc) as ex_info:
-            for page in reader.pages:
-                page.extract_text()
-        assert ex_info.value.args[0] == exc_text
+    for page in reader.pages:
+        page.extract_text()
 
 
 @pytest.mark.enable_socket

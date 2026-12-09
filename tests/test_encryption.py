@@ -86,7 +86,8 @@ def test_encryption(name, requires_aes):
     """
     inputfile = RESOURCE_ROOT / "encryption" / name
     if requires_aes and not HAS_AES:
-        with pytest.raises(DependencyError) as exc:
+        # Which step needs AES depends on the file: opening it, or reading the metadata.
+        with pytest.raises(DependencyError) as exc:  # noqa: PT012
             ipdf = pypdf.PdfReader(inputfile)
             ipdf.decrypt("asdfzxcv")
             dd = dict(ipdf.metadata)
@@ -303,7 +304,8 @@ def test_pdf_encrypt(pdf_file_path, alg, requires_aes):
         return
 
     if requires_aes and not HAS_AES:
-        with pytest.raises(DependencyError) as exc:
+        # Which step needs AES depends on the algorithm: encrypt() for AES-256, write() for AES-128.
+        with pytest.raises(DependencyError) as exc:  # noqa: PT012
             writer.encrypt(
                 user_password=user_password,
                 owner_password=owner_password,
@@ -597,8 +599,8 @@ def test_reader__decryption_error_handling(caplog) -> None:
         caplog.messages[0]
     )
 
+    reader = PdfReader(BytesIO(data), strict=True)
     with pytest.raises(PdfStreamError, match=r"^(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"):
-        reader = PdfReader(BytesIO(data), strict=True)
         _ = list(reader.pages)
 
 

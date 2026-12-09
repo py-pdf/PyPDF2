@@ -2110,8 +2110,8 @@ def test_startup_dest():
     # irrelevant, just for coverage
     pdf_file_writer.root_object[NameObject("/OpenAction")][0] = NumberObject(0)
     pdf_file_writer.open_destination
+    del pdf_file_writer.root_object[NameObject("/OpenAction")][0]
     with pytest.raises(Exception, match=r"^Invalid Destination \['/Fit'\]: ") as exc:
-        del pdf_file_writer.root_object[NameObject("/OpenAction")][0]
         pdf_file_writer.open_destination
     assert "Invalid Destination" in str(exc.value)
 

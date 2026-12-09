@@ -1011,8 +1011,9 @@ def test_attachments__content_limit() -> None:
 
     # Exceed limit.
     seen_names: set[str] = set()
+    # Loop inside the block, so the assert below can check how many attachments were read before the limit.
     with apply_configuration(embedded_files_maximum_output_length=99), \
-            pytest.raises(
+            pytest.raises(  # noqa: PT012
                 expected_exception=LimitReachedError, match=r"^Maximum aggregate attachment content size exceeded\.$"
             ):
         for name, content in writer.attachments.items():

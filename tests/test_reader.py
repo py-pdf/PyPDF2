@@ -948,8 +948,8 @@ startxref
 841
 %%EOF
 """
+    reader = PdfReader(io.BytesIO(pdf_data), strict=False)
     with pytest.raises(PdfReadError, match=r"^Detected cyclic page references\.$"):
-        reader = PdfReader(io.BytesIO(pdf_data), strict=False)
         len(reader.pages)
 
 
@@ -2591,8 +2591,7 @@ def test_trailer_cannot_be_read():
     path = RESOURCE_ROOT / "crazyones.pdf"
     data = path.read_bytes().replace(b"/Type/XRef", b"/Type/Invalid")
     with pytest.raises(PdfReadError, match=r"^Trailer cannot be read: Unexpected type '/Invalid'$"):
-        reader = PdfReader(BytesIO(data))
-        list(reader.pages)
+        PdfReader(BytesIO(data))
 
 
 @pytest.mark.enable_socket
@@ -2699,8 +2698,7 @@ def test_root_object_recovery_limit(caplog):
 
     # Strict mode.
     with pytest.raises(expected_exception=PdfReadError, match=r"^Broken xref table$"):
-        reader = PdfReader(BytesIO(data), strict=True)
-        _ = list(reader.pages)
+        PdfReader(BytesIO(data), strict=True)
 
 
 @pytest.mark.timeout(10)
@@ -3054,15 +3052,15 @@ def test_get_object_from_stream__size_limit(caplog):
     obj_stm_encoded = FlateDecode.encode(b"4 0 5 6\n")
     pdf = _build_pdf_with_object_stream(b"/N 5000000 /First 4 /Filter /FlateDecode", obj_stm_encoded)
 
+    reader = PdfReader(BytesIO(pdf), strict=True)
     with pytest.raises(LimitReachedError, match=r"^Value /N 5000000 for object 3 exceeds maximum allowed value 2\.$"):
-        reader = PdfReader(BytesIO(pdf), strict=True)
         _ = reader.pages[0]
     assert caplog.messages == []
 
     # The only /Kids entry cannot be read from the object stream and resolves to
     # null, so it is dropped from the page tree and no page remains.
+    reader = PdfReader(BytesIO(pdf), strict=False)
     with pytest.raises(IndexError, match=r"^Sequence index out of range$"):
-        reader = PdfReader(BytesIO(pdf), strict=False)
         _ = reader.pages[0]
     assert caplog.messages == [
         "Value /N 5000000 for object 3 exceeds maximum allowed value 2. Limiting to 2.",
@@ -3137,8 +3135,8 @@ def test_get_object_from_stream__invalid_values(obj_stm_dict, obj_stm_payload, m
     """
     pdf = _build_pdf_with_object_stream(obj_stm_dict, obj_stm_payload)
 
+    reader = PdfReader(BytesIO(pdf), strict=True)
     with pytest.raises(PdfReadError, match=match):
-        reader = PdfReader(BytesIO(pdf), strict=True)
         _ = reader.pages[0]
     assert caplog.messages == []
 

@@ -182,9 +182,7 @@ def test_extract_inline_dct__early_end_of_file() -> None:
     with pytest.raises(
         expected_exception=PdfReadError, match=r"^Unexpected end of stream\.$"
     ):
-        image = page.images[0].image
-        assert image is not None
-        image.load()
+        _ = page.images[0].image
 
 
 @pytest.mark.enable_socket

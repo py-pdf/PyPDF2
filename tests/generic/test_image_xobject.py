@@ -306,9 +306,7 @@ def test_handle_flate__autodesk_indexed() -> None:
             PdfReadError,
             match=r"^Expected color space with 4 values, got 3: \['/Indexed', '/DeviceRGB', '\\x00\\x80\\x00\\x80\\x80耀"  # noqa: E501
     ):
-        for name, _image in page.images.items():  # noqa: PERF102
-            assert isinstance(name, str)
-            assert name.startswith("/")
+        _ = page.images.items()
 
 
 @pytest.mark.enable_socket
@@ -366,9 +364,7 @@ def test_get_imagemode__empty_array() -> None:
     page = reader.pages[0]
 
     with pytest.raises(expected_exception=PdfReadError, match=r"^ColorSpace field not found in .+"):
-        image = page.images[0].image
-        assert image is not None
-        image.load()
+        _ = page.images[0].image
 
 
 def test_p_image_with_alpha_mask() -> None:

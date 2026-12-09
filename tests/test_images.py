@@ -583,16 +583,15 @@ def test_extract_image_from_object(caplog):
         "/X1"
     ].decode_as_image()
     assert isinstance(image, Image.Image)
+    co = reader.pages[0].get_contents()
     with pytest.raises(Exception, match=r"^'/Width'$"):
-        co = reader.pages[0].get_contents()
         co.decode_as_image()
     assert "does not seem to be an Image" in caplog.text
     caplog.clear()
     co.indirect_reference = "for_test"
     with pytest.raises(Exception, match=r"^'/Width'$"):
-        co = reader.pages[0].get_contents()
         co.decode_as_image()
-    assert "does not seem to be an Image" in caplog.text
+    assert "for_test does not seem to be an Image" in caplog.text
 
 
 def test_extract_jpeg_with_explicit_quality():

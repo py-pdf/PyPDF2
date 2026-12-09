@@ -89,9 +89,7 @@ def test_lzw_decoder__output_limit() -> None:
     with pytest.raises(
             expected_exception=LimitReachedError, match=r"^Limit reached while decompressing: 75000828 > 75000000$"
     ):
-        image = page.images[0].image
-        assert image is not None
-        image.load()
+        _ = page.images[0].image
 
 
 def test_lzw_decoder__multiple_calls() -> None:

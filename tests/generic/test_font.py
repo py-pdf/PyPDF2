@@ -262,8 +262,8 @@ def test_font_file() -> None:
     assert isinstance(font.font_descriptor.font_file, EncodedStreamObject)
     assert len(font.font_descriptor.font_file.get_data()) == 28464
 
+    font_resource[NameObject("/FontDescriptor")][NameObject("/FontFile")] = NameObject("xyz")
     with pytest.raises(PdfReadError, match=r"^More than one /FontFile found in .+$"):
-        font_resource[NameObject("/FontDescriptor")][NameObject("/FontFile")] = NameObject("xyz")
         font = Font.from_font_resource(font_resource)
 
     # /FontFile3

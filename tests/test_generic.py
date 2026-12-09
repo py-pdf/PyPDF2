@@ -821,14 +821,17 @@ def test_dictionaryobject_read_from_stream_stream_stream_valid(
 
     pdf = Tst()
     pdf.strict = strict
-    with pytest.raises(PdfReadError) as exc:
+    if should_fail:
+        with pytest.raises(
+            PdfReadError, match=r"^Unable to find 'endstream' marker after stream at byte 0x2c \(.+\)\.$"
+        ):
+            DictionaryObject.read_from_stream(stream, pdf)
+    else:
         do = DictionaryObject.read_from_stream(stream, pdf)
         # TODO: What should happen with the stream?
         assert do == {"/S": "/GoTo"}
         if length in (6, 10):
             assert b"BT /F1" in do.get_data()
-        raise PdfReadError("__ALLGOOD__")
-    assert should_fail ^ (exc.value.args[0] == "__ALLGOOD__")
 
 
 def test_rectangleobject():

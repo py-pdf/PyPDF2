@@ -182,6 +182,8 @@ def test_page_add_action__with_existing_array_object(pdf_file_writer, caplog):
 def test_page_add_action__edge_cases(pdf_file_writer):
     page = pdf_file_writer.pages[0]
 
+    page[NameObject("/AA")] = DictionaryObject()
+    page[NameObject("/AA")][NameObject("/O")] = NameObject("/xyzzy")
     with pytest.raises(
             ParseError,
             match=(
@@ -189,13 +191,13 @@ def test_page_add_action__edge_cases(pdf_file_writer):
                 r"received type NameObject\.$"
             )
     ):
-        page[NameObject("/AA")] = DictionaryObject()
-        page[NameObject("/AA")][NameObject("/O")] = NameObject("/xyzzy")
         page.add_action(PageTrigger.OPEN, JavaScript('app.alert("This is page " + this.pageNum);'))
     page.delete_action(PageTrigger.OPEN)
     assert page.get("/AA") is None
 
     # Add a close action where a non-dictionary object is the entry in the trigger
+    page[NameObject("/AA")] = DictionaryObject()
+    page[NameObject("/AA")][NameObject("/C")] = NameObject("/xyzzy")
     with pytest.raises(
             ParseError,
             match=(
@@ -203,8 +205,6 @@ def test_page_add_action__edge_cases(pdf_file_writer):
                 r"received type NameObject\.$"
             )
     ):
-        page[NameObject("/AA")] = DictionaryObject()
-        page[NameObject("/AA")][NameObject("/C")] = NameObject("/xyzzy")
         page.add_action(PageTrigger.CLOSE, JavaScript('app.alert("This is page " + this.pageNum);'))
     page.delete_action(PageTrigger.CLOSE)
     assert page.get("/AA") is None
