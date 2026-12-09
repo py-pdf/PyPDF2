@@ -1421,3 +1421,41 @@ def test_parse_embedded_cmap__stops_at_use_cmap_cycle() -> None:
     second[NameObject("/UseCMap")] = first
 
     assert _parse_embedded_cmap(first)["mappings"] == {"\x01": "A", "\x02": "B"}
+
+def test_parse_embedded_cmap__skips_broken_codespace_range() -> None:
+    """A codespace range that is not hexadecimal is skipped, not fatal."""
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"1 begincodespacerange\n"
+        b"<0000> <00ZZ>\n"
+        b"endcodespacerange\n"
+        b"1 beginbfchar\n"
+        b"<01> <0041>\n"
+        b"endbfchar"
+    )
+
+    assert _parse_embedded_cmap(stream) == {
+        "codespacerange": {},
+        "mappings": {"\x01": "A"},
+    }
+
+
+def test_parse_embedded_cmap__skips_invalid_codespace_range() -> None:
+    """Ranges of different widths or with inverted bounds are skipped."""
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"3 begincodespacerange\n"
+        b"<00> <FFFF>\n"
+        b"<FFFF> <0000>\n"
+        b"<0000> <FFFF>\n"
+        b"endcodespacerange\n"
+        b"1 beginbfchar\n"
+        b"<01> <0041>\n"
+        b"endbfchar"
+    )
+
+    assert _parse_embedded_cmap(stream) == {
+        "codespacerange": {b"\x00\x00": b"\xff\xff"},
+        "mappings": {"\x01": "A"},
+    }
+
