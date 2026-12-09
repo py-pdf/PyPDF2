@@ -140,9 +140,6 @@ class Configuration:
     xfa_decoding_work_maximum_length: int = 300_000_000
     """The maximum allowed accumulated decoding work in bytes for the XFA form."""
 
-    object_stream_maximum_depth: int = 100
-    """The maximum allowed nesting depth when resolving object streams."""
-
     jbig2dec_binary: str | None = dataclasses.field(default_factory=_determine_jbig2dec_binary)
     """
     The location of the ``jbig2dec`` binary.

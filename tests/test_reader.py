@@ -3427,7 +3427,7 @@ def test_rebuild_xref_table__object_stream__long_offset():
                 5: 5,
             },
             5,
-            r"^Circular object-stream reference detected: 5 -> 5$",
+            r"^Object stream 5 referenced by object 5 cannot be stored in another object stream\.$",
         ),
         (
             {
@@ -3435,7 +3435,7 @@ def test_rebuild_xref_table__object_stream__long_offset():
                 6: 5,
             },
             5,
-            r"^Circular object-stream reference detected: 5 -> 6 -> 5$",
+            r"^Object stream 6 referenced by object 5 cannot be stored in another object stream\.$",
         ),
         (
             {
@@ -3444,7 +3444,7 @@ def test_rebuild_xref_table__object_stream__long_offset():
                 7: 5,
             },
             5,
-            r"^Circular object-stream reference detected: 5 -> 6 -> 7 -> 5$",
+            r"^Object stream 6 referenced by object 5 cannot be stored in another object stream\.$",
         ),
         (
             {
@@ -3455,15 +3455,15 @@ def test_rebuild_xref_table__object_stream__long_offset():
                 9: 5,
             },
             5,
-            r"^Circular object-stream reference detected: 5 -> 6 -> 7 -> 8 -> 9 -> 5$",
+            r"^Object stream 6 referenced by object 5 cannot be stored in another object stream\.$",
         ),
     ],
-    ids=["direct", "intermediate-1", "intermediate-2", "intermediate-4"]
+    ids=["direct", "intermediate-1", "intermediate-2", "intermediate-4"],
 )
 def test_get_object_from_stream__circular_reference(
-        xref_obj_stm: dict[int, int],
-        root_object: int,
-        expected_message: str,
+    xref_obj_stm: dict[int, int],
+    root_object: int,
+    expected_message: str,
 ) -> None:
     def xref_entry(kind: int, field2: int, field3: int) -> bytes:
         """Encode one entry for /W [1 4 2]."""
@@ -3538,81 +3538,84 @@ def test_get_object_from_stream__circular_reference(
         + b"%%EOF\n"
     )
 
-    reader = PdfReader(BytesIO(data))
+    reader = PdfReader(BytesIO(data), strict=True)
     with pytest.raises(expected_exception=PdfReadError, match=expected_message):
         _ = list(reader.pages)
+    assert reader._object_stream_resolution_stack == []
 
-
-def _build_nested_object_stream_pdf(chain_length: int) -> bytes:
-    """Build a minimal PDF with an acyclic chain of object-stream references."""
-    def xref_entry(kind: int, field2: int, field3: int) -> bytes:
-        return bytes([kind]) + field2.to_bytes(4, "big") + field3.to_bytes(2, "big")
-
-    xref_object = chain_length + 2
-    size = xref_object + 1
-    header = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n"
-    xref_offset = len(header)
-
-    entries = [
-        xref_entry(0, 0, 65535),
-        *(xref_entry(2, object_id + 1, 0) for object_id in range(1, chain_length + 1)),
-        xref_entry(2, xref_object, 0),
-        xref_entry(1, xref_offset, 0),
-    ]
-    raw_entries = b"".join(entries)
-
-    dictionary = (
-        f"{xref_object} 0 obj\n".encode("ascii")
-        + b"<<\n/Type /XRef\n"
-        + f"/Size {size}\n".encode("ascii")
-        + b"/W [1 4 2]\n"
-        + f"/Index [0 {size}]\n".encode("ascii")
-        + b"/Root 1 0 R\n"
-        + f"/Length {len(raw_entries)}\n".encode("ascii")
-        + b">>\nstream\n"
-    )
-    return (
-        header
-        + dictionary
-        + raw_entries
-        + b"endstream\nendobj\nstartxref\n"
-        + str(xref_offset).encode("ascii")
-        + b"\n%%EOF\n"
-    )
-
-
-@pytest.mark.parametrize("strict", [False, True])
-def test_get_object_from_stream__nested_object_stream_limit(strict: bool) -> None:
-    data = _build_nested_object_stream_pdf(chain_length=120)
-    reader = PdfReader(BytesIO(data), strict=strict)
-    with pytest.raises(
-        expected_exception=LimitReachedError,
-        match=r"^Maximum object-stream nesting depth reached: 101 > 100\.$",
-    ):
+    reader = PdfReader(BytesIO(data), strict=False)
+    with pytest.raises(expected_exception=PdfReadError, match=r"^Cannot find Root object in pdf$"):
         _ = list(reader.pages)
     assert reader._object_stream_resolution_stack == []
 
 
-def test_get_object_from_stream__custom_object_stream_maximum_depth() -> None:
-    data = _build_nested_object_stream_pdf(chain_length=5)
+def test_get_object_from_stream__circular_reference_via_indirect_object() -> None:
+    reader = PdfReader(RESOURCE_ROOT / "crazyones.pdf")
+    reader._object_stream_resolution_stack = []
+    reader.xref_objStm = {5: (6, 0)}
 
-    with apply_configuration(object_stream_maximum_depth=4):
-        reader = PdfReader(BytesIO(data), strict=True)
-        with pytest.raises(
-            expected_exception=LimitReachedError,
-            match=r"^Maximum object-stream nesting depth reached: 5 > 4\.$",
-        ):
-            _ = list(reader.pages)
-        assert reader._object_stream_resolution_stack == []
+    def resolve_cyclic_stream() -> PdfObject:
+        return reader._get_object_from_stream(IndirectObject(5, 0, reader))
 
-    with apply_configuration(object_stream_maximum_depth=10):
-        reader = PdfReader(BytesIO(data), strict=True)
-        with pytest.raises(
+    with (
+        mock.patch("pypdf._reader.IndirectObject.get_object", side_effect=resolve_cyclic_stream),
+        pytest.raises(
             expected_exception=PdfReadError,
-            match=r"is missing or is not an object stream\.$",
-        ):
-            _ = list(reader.pages)
-        assert reader._object_stream_resolution_stack == []
+            match=r"^Circular object-stream reference detected: 5 -> 5$",
+        ),
+    ):
+        reader._get_object_from_stream(IndirectObject(5, 0, reader))
+    assert reader._object_stream_resolution_stack == []
+
+
+def test_get_object_from_stream__nested_object_stream(caplog: pytest.LogCaptureFixture) -> None:
+    reader = PdfReader(RESOURCE_ROOT / "crazyones.pdf", strict=True)
+    reader.xref_objStm = {1: (2, 0), 2: (3, 0)}
+    with pytest.raises(
+        expected_exception=PdfReadError,
+        match=r"^Object stream 2 referenced by object 1 cannot be stored in another object stream\.$",
+    ):
+        reader._get_object_from_stream(IndirectObject(1, 0, reader))
+    assert reader._object_stream_resolution_stack == []
+
+    reader.strict = False
+    result = reader._get_object_from_stream(IndirectObject(1, 0, reader))
+    assert isinstance(result, NullObject)
+    assert (
+        "Object stream 2 referenced by object 1 cannot be stored in another object stream; ignoring it."
+        in caplog.messages
+    )
+    assert reader._object_stream_resolution_stack == []
+
+
+@pytest.mark.enable_socket
+def test_get_object_from_stream__nested_object_stream_file(caplog: pytest.LogCaptureFixture) -> None:
+    url = (
+        "https://raw.githubusercontent.com/LaurenzV/hayro/"
+        "5e3da0af829f1b508379e789e7e7e7657f47032d/tests/pdfs/load/nested_object_streams.pdf"
+    )
+    data = get_data_from_url(url=url, name="hayro-nested-object-streams.pdf")
+
+    reader = PdfReader(BytesIO(data), strict=True)
+    with pytest.raises(
+        expected_exception=PdfReadError,
+        match=r"^Object stream 2 referenced by object 1 cannot be stored in another object stream\.$",
+    ):
+        _ = list(reader.pages)
+    assert reader._object_stream_resolution_stack == []
+
+    reader = PdfReader(BytesIO(data), strict=False, root_object_recovery_limit=5)
+    assert isinstance(reader.get_object(1), NullObject)
+    assert (
+        "Object stream 2 referenced by object 1 cannot be stored in another object stream; ignoring it."
+        in caplog.messages
+    )
+    with pytest.raises(
+        expected_exception=LimitReachedError,
+        match=r"^Maximum Root object recovery limit reached\.$",
+    ):
+        _ = list(reader.pages)
+    assert reader._object_stream_resolution_stack == []
 
 
 def test_get_object_from_stream__read_object_raises_and_warns(caplog):
