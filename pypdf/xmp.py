@@ -69,7 +69,7 @@ _NAMESPACE_PREFIX_MAP = {
 }
 
 iso8601 = re.compile(
-    """
+    r"""
         (?P<year>[0-9]{4})
         (-
             (?P<month>[0-9]{2})
@@ -78,8 +78,8 @@ iso8601 = re.compile(
                 (T
                     (?P<hour>[0-9]{2}):
                     (?P<minute>[0-9]{2})
-                    (:(?P<second>[0-9]{2}(.[0-9]+)?))?
-                    (?P<tzd>Z|[-+][0-9]{2}:[0-9]{2})
+                    (:(?P<second>[0-9]{2}(\.[0-9]+)?))?
+                    (?P<tzd>Z|[-+][0-9]{2}:[0-9]{2})?
                 )?
             )?
         )?
@@ -112,7 +112,7 @@ def _identity(value: K) -> K:
 
 
 def _converter_date(value: str) -> datetime.datetime:
-    matches = iso8601.match(value)
+    matches = iso8601.fullmatch(value.strip())
     if matches is None:
         raise ValueError(f"Invalid date format: {value}")
     year = int(matches.group("year"))

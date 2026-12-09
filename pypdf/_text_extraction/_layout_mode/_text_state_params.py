@@ -27,7 +27,8 @@ class TextStateParams:
         tx (float): x cood of rendered text, i.e. self.transform[4]
         ty (float): y cood of rendered text. May differ from self.transform[5] per self.Ts.
         displaced_tx (float): x coord immediately following rendered text
-        space_tx (float): tx for a space character
+        space_tx (float): the width of one space that gaps between shown strings
+            become, never narrower than the space glyph
         font_height (float): effective font height accounting for CTM
         flip_vertical (bool): True if y axis has been inverted (i.e. if self.transform[3] < 0.)
         rotated (bool): True if the text orientation is rotated with respect to the page.
@@ -76,13 +77,15 @@ class TextStateParams:
         self.displaced_tx = self.displaced_transform()[4]
         self.tx = self.transform[4]
         self.ty = self.render_transform()[5]
-        self.space_tx = round(self.word_tx(self.font.space_char), 3)
-        if self.space_tx < 1e-6:
-            # if the " " char is assigned 0 width (e.g. for fine tuned spacing
-            # with TJ int operators a la crazyones.pdf), calculate space_tx as
-            # a td_offset of -1 * font.space_width where font.space_width is
-            # the space_width calculated in _font.py.
-            self.space_tx = round(self.word_tx("", -self.font.space_width), 3)
+        # The unit that gaps between shown strings are counted in: the space as
+        # drawn, but never narrower than the space glyph. Producers set Tw to
+        # -Tc to keep spaces at their width, which fails for a two-byte space
+        # code (Tw does not apply to it), and a space narrowed by Tc would turn
+        # every gap into too many spaces. The width of the space glyph comes
+        # from space_width, not from space_char, so that a font without a
+        # space code still has a nonzero unit.
+        space_glyph_tx = self.font.space_width * self.font_size * (self.Tz / 100.0) / 1000.0
+        self.space_tx = round(max(space_glyph_tx, self.word_tx(self.font.space_char)), 3)
         self.font_height = self.font_size * math.sqrt(
             self.transform[1] ** 2 + self.transform[3] ** 2
         )
@@ -124,22 +127,29 @@ class TextStateParams:
         return [1.0, 0.0, 0.0, 1.0, self.word_tx(word, td_offset), 0.0]
 
     def word_tx(self, word: bytes | str, td_offset: float = 0.0) -> float:
-        """Horizontal text displacement for any word according this text state"""
-        width: float = 0.0
-        if isinstance(word, bytes):
-            word = self._raw_chars
+        """
+        Get how far a word moves the text position in this text state.
 
-        for char in word:
-            if char == self.font.space_char:
-                width += self.font.space_width
-            else:
-                width += self.font.get_text_width(char)
+        Args:
+            word: The character codes of the word. Any bytes stand for the
+                codes of this text state's value.
+            td_offset: The number before the word in a TJ array, which moves
+                the word left by that many thousandths of a text space unit.
 
-        return (
-            (self.font_size * ((width - td_offset) / 1000.0))
-            + len(word) * self.Tc
-            + word.count(self.font.space_char) * self.Tw
-        ) * (self.Tz / 100.0)
+        Returns:
+            The horizontal displacement in text space units.
+
+        """
+        codes = self._raw_chars if isinstance(word, bytes) else word
+        horizontal_scaling = self.Tz / 100.0
+        advance = self.font.get_advance(
+            codes,
+            font_size=self.font_size,
+            character_spacing=self.Tc,
+            word_spacing=self.Tw,
+            horizontal_scaling=horizontal_scaling,
+        )
+        return (advance - td_offset * self.font_size * horizontal_scaling) / 1000.0
 
     @staticmethod
     def to_dict(inst: "TextStateParams") -> dict[str, Any]:
