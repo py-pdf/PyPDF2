@@ -148,10 +148,12 @@ if meta:
 
 ## Creating XMP metadata
 
-You can create XMP metadata easily using the `XmpInformation.create()` method:
+A new `PdfWriter` sets the regular `/Producer` field to `pypdf`.
+To record the name of the tool that created the document in XMP, set
+`xmp_creator_tool` on an `XmpInformation` object.
 
 ```{testcode}
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from pypdf.xmp import XmpInformation
 
 # Create a new XMP metadata object
@@ -163,12 +165,22 @@ xmp.dc_creator = ["Author One", "Author Two"]
 xmp.dc_description = {"x-default": "Document description"}
 xmp.dc_subject = ["keyword1", "keyword2", "keyword3"]
 xmp.pdf_producer = "pypdf"
+xmp.xmp_creator_tool = "Example PDF Generator"
 
 # Create a writer and add the metadata
 writer = PdfWriter()
 writer.add_blank_page(612, 792)  # Add a page
 writer.xmp_metadata = xmp
 writer.write("out-xmp-create.pdf")
+
+reader = PdfReader("out-xmp-create.pdf")
+print(reader.metadata.producer)
+print(reader.xmp_metadata.xmp_creator_tool)
+```
+
+```{testoutput}
+pypdf
+Example PDF Generator
 ```
 
 ## Setting XMP metadata fields
