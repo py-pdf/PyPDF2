@@ -155,7 +155,6 @@ def test_ascii_hex_decode_non_hex():
 
 
 @pytest.mark.enable_socket
-@pytest.mark.slow
 def test_decode_ahx():
     """
     See #1979
@@ -165,6 +164,9 @@ def test_decode_ahx():
     with apply_configuration(image_maximum_buffer_size=140_000_000):
         for page in reader.pages:
             for image in page.images:
+                # Only the inline images are `/ASCIIHexDecode`, all others are `/JBIG2Decode`.
+                if not image.is_inline:
+                    continue
                 assert image.image is not None
 
 
