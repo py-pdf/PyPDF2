@@ -557,8 +557,10 @@ def _get_labels_from_kids(number_tree: DictionaryObject, page_count: int) -> lis
         if leaf_nums is not None:
             leaf_labels = _get_labels_for_page_indexes(leaf_nums, leaf_indexes)
         else:
-            get_label_from_nums(leaf, leaf_indexes[0])
-            leaf_labels = [str(index + 1) for index in leaf_indexes]
+            leaf_labels = [
+                get_label_from_nums(leaf, leaf_indexes[0]),
+                *(str(index + 1) for index in leaf_indexes[1:]),
+            ]
         for index, label in zip(leaf_indexes, leaf_labels, strict=True):
             labels[index] = label
     for index in sorted(unmatched):
