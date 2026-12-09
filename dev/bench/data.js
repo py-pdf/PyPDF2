@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796813989815,
+  "lastUpdate": 1796814167445,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -187381,6 +187381,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.05747032243072781",
             "extra": "mean: 903.8329811999915 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "info@martin-thoma.de",
+            "name": "Martin Thoma",
+            "username": "MartinThoma"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51c2dc89e343e4551d4d91455cec0bcdd2be754f",
+          "message": "MAINT: Measure shown strings in one Font method for both modes (#4608)\n\n* MAINT: Measure shown strings in one Font method for both modes\n\nPlain and layout mode each computed how far a shown string moves the\ntext position, with their own code. Plain mode summed the glyph widths\nin get_text_operands(), counted the codes and the single-byte codes 32\nin _count_codes(), and applied Tc, Tw and Tz in TextExtraction.\nLayout mode did all of it again in TextStateParams.word_tx(), with\nanother rule for the word spacing.\n\nThe new Font.get_advance() gives the advance of character codes with\nthe glyph widths, Tc, Tw and Tz (ISO 32000-2:2020, 9.4.4), and\nFont.get_spacing() gives the character and word spacing alone, Tc for\nevery code and Tw for every single-byte code 32 (9.3.3).\nget_text_operands() and word_tx() both call get_advance(), so a change\nto this rule is one edit. get_text_operands() now returns the advance\ninstead of the widths and two counts, and for str operands it calls\nget_spacing() instead of applying Tc and Tw to the counts itself. Its\ncache of glyph widths is gone, as get_advance() reads each width from\nthe dictionary directly; the three tests of that cache are removed.\nThe test of the counts becomes the test of Font.get_spacing().\n\nThis changes layout mode, which now follows the rules of plain mode.\nWord spacing applies only to the single-byte code 32, but layout mode\nadded it to the code of the font's space glyph. In a Type0 font this\nis a two-byte code, and in some simple fonts it is a code other than\n32. Text after such a space moved by Tw too far: in iss2611.pdf the\ntitle ends at x = 390.20 in Poppler and was put at 423.92, and \"a b\"\nwith 30 Tw and \"c\" 30 points after it gave \"a bc\". Character spacing\nnow applies once per code, also to the two codes of a surrogate pair,\nnot once per decoded character. A new test extracts the \"a b\" page in\nboth modes with 0 and 30 Tw.\n\nLayout mode also counts gaps in a steadier unit. It turned the gap\nbetween two shown strings into spaces as wide as the space glyph is\ndrawn, Tc and Tw included. A negative Tc, which sets characters\ntighter, made that unit tiny: in iss2124.pdf, Tc = -0.206 shrinks it\nfrom 0.277 to 0.071, and one line of page 27 had 9,720 characters.\nWith the word spacing rule above, the same happens to a two-byte space\nwhose Tw no longer cancels a negative Tc. The unit is now never\nnarrower than the space glyph, and both widths come from\nget_advance(), so layout mode computes no width of its own. The\nfallback for a space_tx of zero is gone: it computed the same width of\nthe space glyph, which is now the lower bound. A new test extracts a\ngap of one space width with Tc -0.5 and Tw 0.5 as it does without\nthem.\n\nOf 465 PDFs from resources/, sample-files/ and the test PDF cache,\nfirst 30 pages, the plain and visitor_text output is the same. Layout\noutput changes on 301 pages in 60 files. Compared with Poppler, it\ngets closer on most of them:\n\n- Columns that follow the x positions of the words: closer on 128\n  pages, the same on 148, further on 22 by at most 2.1 columns.\n- Similarity to pdftotext -layout (Levenshtein ratio, whitespace\n  included): closer on 93 pages, the same on 179, further on 29; the\n  mean goes from 0.8517 to 0.8548.\n- On the 37 pages whose words are grouped differently, more words are\n  Poppler's words on 17 pages and fewer on 9.\n\nThe longest line of iss2124.pdf page 27 goes from 9,720 characters to\n308, and of iss1344.pdf page 2 from 651 to 244.\n\nTimed alternately with main, plain mode is 4-8 % faster on 6 of 7\ndocuments and 1 % slower on one; layout mode stays within 2 %.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* MAINT: Make the arguments after the codes keyword-only in Font.get_advance() and Font.get_spacing()\n\nAs requested in the review of #4608.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* ROB: Take the layout-mode space width from Font.space_width, not space_char\n\nIn layout mode, gaps between shown strings become spaces. #4608 counts them\nin `space_tx`: the space as drawn, but never narrower than the space glyph.\nThat lower bound came from `get_advance(font.space_char)`, so it was only\nright while `space_char` is a code of the font. It was also the only place\nleft where `space_tx` depended on `space_char`.\n\n## The Problem\n\nFor #3978, jbylund/pypdf#1 and PJBrs's branch fix-3978-cid-space-width let a\nfont have no space code: `_get_space_char()` returns \"\" instead of a \" \" that\nmay be an unrelated CID. With that branch merged into #4608, both terms of\n`space_tx` are 0. Then `_fixed_width_page` turns every gap into 0 spaces, so\nthe branch's own test PDFs give 'abc de' in plain mode but 'abcde' in layout\nmode. The branch only tests plain mode, so it does not catch this. Main does\nnot have the problem: before #4608, a `space_tx` of 0 fell back to\n`font.space_width`.\n\n## The Solution\n\nThe lower bound is now `font.space_width * font_size * Th / 1000`, the old\nfallback's width, in the same order of operations as `get_advance()`. Today\n`space_char` is always one code, so `get_advance(space_char)` gives\n`space_width` for it, and both forms give the same bits. The other term,\n`word_tx(space_char)`, can still be 0, but max() takes the lower bound then.\n\nConsiderations:\n\n- I made the fix in #4608 rather than leaving it to the #3978 branch, because\n  #4608 removed the fallback and so made layout mode depend on `space_char`.\n  Whichever of the two PRs merges second would otherwise have to fix it.\n- `font.space_width` is never 0. `_page.py` sets it to the `space_width`\n  argument (default 200) when the space code has no width.\n- The `word_tx()` hunk of the #3978 branch is no longer needed with #4608,\n  because Tw applies only to the single-byte code 32 (`get_spacing()`).\n  Dropping that hunk also resolves the branch's only conflict with #4608.\n\n## Tests\n\n`test_extract_text__layout_gap_without_space_code` shows \"a\" and \"b\" with a\nTJ gap through a Type0 font, with `_get_space_char()` patched to return \"\".\nIt fails without this change ('ab') and passes with it.\n\n## Behavior\n\nSame:\n\n- Layout output on the first 30 pages of 465 PDFs from resources/,\n  sample-files/ and tests/pdf_cache (3,828 pages): no page changes.\n- tests/test_text_extraction.py, tests/generic/test_font.py,\n  tests/text_extraction/ and tests/test_page.py pass.\n\nChanged:\n\n- A font without a space code: layout mode turns gaps into spaces in the\n  font's space width instead of dropping them. With the #3978 branch merged,\n  its test PDFs give 'abc de' in both modes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T11:57:55+01:00",
+          "tree_id": "9e63af15fa14213b5df31c1eeee4d8fd3270846a",
+          "url": "https://github.com/py-pdf/pypdf/commit/51c2dc89e343e4551d4d91455cec0bcdd2be754f"
+        },
+        "date": 1796814150919,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 36.58286998735373,
+            "unit": "iter/sec",
+            "range": "stddev: 0.013690376815844743",
+            "extra": "mean: 27.33519814999994 msec\nrounds: 40"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 29.486402720284357,
+            "unit": "iter/sec",
+            "range": "stddev: 0.004791699525843517",
+            "extra": "mean: 33.91393685714255 msec\nrounds: 21"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.2114001890780677,
+            "unit": "iter/sec",
+            "range": "stddev: 0.036673971793877845",
+            "extra": "mean: 825.4910383999913 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 35.38373682809279,
+            "unit": "iter/sec",
+            "range": "stddev: 0.015595017200001234",
+            "extra": "mean: 28.26157126530665 msec\nrounds: 49"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.23528873896863167,
+            "unit": "iter/sec",
+            "range": "stddev: 0.1464830318228897",
+            "extra": "mean: 4.250097154599985 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.1108405927917608,
+            "unit": "iter/sec",
+            "range": "stddev: 0.058390219538252144",
+            "extra": "mean: 900.2191732000028 msec\nrounds: 5"
           }
         ]
       }
