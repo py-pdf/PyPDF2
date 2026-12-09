@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796811041595,
+  "lastUpdate": 1796813120840,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -136031,6 +136031,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0029118562022552304",
             "extra": "mean: 433.8080713999972 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metsw24@gmail.com",
+            "name": "metsw24-max",
+            "username": "metsw24-max"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5390aa0824fd4e93dcf96b4a6b1e32ef49e77611",
+          "message": "ROB: Keep decrypted AES data when the padding length is out of range (#4573)\n\n* ROB: Keep decrypted AES data when the padding length is out of range\n\nIn non-strict mode, a failed PKCS#7 unpadding stripped as many bytes as\nthe last decrypted byte said. A last byte of 0, as written by producers\nthat pad with zeros, returned nothing, and a value above 16 cut real\ndata. Only strip lengths 1 to 16 and keep the data otherwise.\n\n* Say in the padding warning when the data is kept unchanged\n\n* Wrap the concatenated message strings in parentheses",
+          "timestamp": "2026-12-09T11:43:11+01:00",
+          "tree_id": "eb0dd51687662abf683510297693b02cc9aa3075",
+          "url": "https://github.com/py-pdf/pypdf/commit/5390aa0824fd4e93dcf96b4a6b1e32ef49e77611"
+        },
+        "date": 1796813102667,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 10.677947628845477,
+            "unit": "iter/sec",
+            "range": "stddev: 0.006878284189222658",
+            "extra": "mean: 93.65095566666702 msec\nrounds: 9"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 28.597788431359728,
+            "unit": "iter/sec",
+            "range": "stddev: 0.009765173201069852",
+            "extra": "mean: 34.9677389354843 msec\nrounds: 31"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.47161778935679993,
+            "unit": "iter/sec",
+            "range": "stddev: 0.009937327105429626",
+            "extra": "mean: 2.1203610689999977 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 25.783976574948735,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012191149841677983",
+            "extra": "mean: 38.78377709090779 msec\nrounds: 22"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.17540204293934886,
+            "unit": "iter/sec",
+            "range": "stddev: 0.015299316204843087",
+            "extra": "mean: 5.701187872400001 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.7952666308079854,
+            "unit": "iter/sec",
+            "range": "stddev: 0.003514737362210432",
+            "extra": "mean: 557.0203238000005 msec\nrounds: 5"
           }
         ]
       }
