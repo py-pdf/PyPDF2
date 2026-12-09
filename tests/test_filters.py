@@ -161,13 +161,12 @@ def test_decode_ahx():
     Gray Image in CMYK : requiring reverse
     """
     reader = PdfReader(BytesIO(get_data_from_url(name="NewJersey.pdf")))
-    with apply_configuration(image_maximum_buffer_size=140_000_000):
-        for page in reader.pages:
-            for image in page.images:
-                # Only the inline images are `/ASCIIHexDecode`, all others are `/JBIG2Decode`.
-                if not image.is_inline:
-                    continue
-                assert image.image is not None
+    for page in reader.pages:
+        for image in page.images:
+            # Only the inline images are `/ASCIIHexDecode`, all others are `/JBIG2Decode`.
+            if not image.is_inline:
+                continue
+            assert image.image is not None
 
 
 def test_ascii85decode_with_overflow():
