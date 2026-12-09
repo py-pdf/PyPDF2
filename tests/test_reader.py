@@ -3970,6 +3970,53 @@ def test_read_xref__hybrid_pdf__limit():
         PdfReader(BytesIO(pdf), xref_stream_maximum_entries=1)
 
 
+def test_read_xref__w_too_short() -> None:
+    entries = b"\x00\x00\x01\x0a"
+    pdf = (
+        b"%PDF-1.5\n"
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 3 3] >>endobj\n"
+    )
+    pdf += (
+        b"4 0 obj\n<< /Type /XRef /Size 5 /Root 1 0 R /W [1 1] /Length 4 >>\nstream\n"
+        + entries
+        + b"\nendstream\nendobj\n"
+    )
+    pdf += b"startxref\n%d\n%%%%EOF\n" % pdf.find(b"4 0 obj")
+    with pytest.raises(
+        PdfReadError,
+        match=r"^Trailer cannot be read: XRef stream /W must have at least 3 entries, got \[1, 1\]\.$",
+    ):
+        PdfReader(BytesIO(pdf), strict=False)
+
+
+def test_read_xref__negative_xref_stm_is_ignored(caplog: pytest.LogCaptureFixture) -> None:
+    pdf = bytearray(b"%PDF-1.5\n")
+    objects = [
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 3 3] >>endobj\n",
+    ]
+    offsets = []
+    for obj in objects:
+        offsets.append(len(pdf))
+        pdf.extend(obj)
+    xref = len(pdf)
+    pdf.extend(b"xref\n0 4\n")
+    pdf.extend(b"0000000000 65535 f \n")
+    for offset in offsets:
+        pdf.extend(b"%010d 00000 n \n" % offset)
+    pdf.extend(b"trailer\n<< /Size 4 /Root 1 0 R /XRefStm -5 >>\n")
+    pdf.extend(b"startxref\n%d\n%%%%EOF\n" % xref)
+
+    reader = PdfReader(BytesIO(pdf), strict=False)
+    assert len(reader.pages) == 1
+    assert caplog.messages == [
+        "XRef object at -5 can not be read, some object may be missing"
+    ]
+
+
 def _build_pdf_with_resources_in_objstm(objstm_num: int) -> bytes:
     """
     One page whose /Resources (object 4) is, according to the xref stream,

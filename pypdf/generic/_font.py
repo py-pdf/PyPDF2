@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import math
 import unicodedata
 from collections.abc import Sequence
@@ -1016,6 +1017,137 @@ class Font:
         return sum(
             [self.character_widths.get(char, self.character_widths["default"]) for char in text], 0.0
         )
+
+    def decode(self, data: bytes) -> str:
+        """
+        Split the bytes of a shown string into character codes.
+
+        Text extraction calls this in plain and layout mode, and passes the
+        codes to get_unicode_characters() for their text.
+
+        Args:
+            data: The string operand of a text-showing operator.
+
+        Returns:
+            One character per character code. These are the keys of
+            character_widths and of character_map.
+
+        """
+        if isinstance(self.encoding, dict):  # Simple font: one byte per code
+            return "".join(map(chr, data))
+        try:
+            return data.decode(self.encoding, "surrogatepass")
+        except UnicodeDecodeError:
+            # Fallback for odd byte counts or unmapped 16-bit GIDs/CIDs
+            return data.decode(self.encoding, "replace")
+
+    def get_unicode_characters(self, codes: str) -> list[str]:
+        """
+        Return the text of every character code, as decode() returns them.
+
+        The /ToUnicode map gives the text of the codes it maps
+        (ISO 32000-2:2020, 9.10.2). The encoding of a simple font gives the
+        text of the other codes. That text is not looked up in the /ToUnicode
+        map again: the map is keyed by codes, so the "," of code 150 would
+        become the text of code 44.
+
+        Text extraction calls this in plain and layout mode.
+
+        Args:
+            codes: The character codes of a shown string.
+
+        Returns:
+            The text of every code, in the order of the codes. A glyph name
+            that the encoding could not resolve, like "/afii62760", is split
+            into single characters.
+
+        """
+        character_map = self.character_map
+        if not isinstance(self.encoding, dict):
+            return [character_map.get(code, code) for code in codes]
+        encoding = self.encoding
+        characters: list[str] = []
+        for code in codes:
+            if code in character_map:
+                characters.append(character_map[code])
+            else:
+                characters.extend(encoding.get(ord(code), code))
+        return characters
+
+    def get_spacing(self, codes: str, *, character_spacing: float, word_spacing: float) -> float:
+        """
+        Get the character and word spacing that showing the character codes adds.
+
+        Character spacing applies to every character code, and word spacing
+        only to the single-byte code 32 (ISO 32000-2:2020, 9.3.3). A two-byte
+        code gets no word spacing, even if it shows a space.
+
+        Args:
+            codes: The character codes of a shown string, as decode() returns
+                them.
+            character_spacing: The character spacing Tc, in unscaled text
+                space units.
+            word_spacing: The word spacing Tw, in unscaled text space units.
+
+        Returns:
+            The spacing in unscaled text space units.
+
+        """
+        if not isinstance(self.encoding, dict) and codecs.lookup(self.encoding).name == "utf-16-be":
+            # Two bytes per code, so no single-byte code 32. decode() turns two
+            # codes that form a surrogate pair into one character, so count
+            # the bytes.
+            return character_spacing * (len(codes.encode("utf-16-be", "surrogatepass")) // 2)
+        # A simple font has one byte per code. Multi-byte encodings like
+        # Shift-JIS decode one character per code and keep the ASCII range as
+        # single-byte codes.
+        return character_spacing * len(codes) + word_spacing * codes.count(" ")
+
+    def get_advance(
+        self,
+        codes: str,
+        *,
+        font_size: float,
+        character_spacing: float = 0.0,
+        word_spacing: float = 0.0,
+        horizontal_scaling: float = 1.0,
+    ) -> float:
+        """
+        Get how far showing the character codes moves the text position.
+
+        Each code moves it by (w0 * Tfs + Tc + Tw) * Th, where w0 is the width
+        of the glyph, Tc the character spacing, Tw the word spacing for the
+        single-byte code 32 only, and Th the horizontal scaling
+        (ISO 32000-2:2020, 9.4.4). The number of a TJ array is not included.
+
+        Text extraction calls this in plain and layout mode.
+
+        Args:
+            codes: The character codes of a shown string, as decode() returns
+                them.
+            font_size: The font size Tfs.
+            character_spacing: The character spacing Tc, in unscaled text
+                space units.
+            word_spacing: The word spacing Tw, in unscaled text space units.
+            horizontal_scaling: The horizontal scaling Th, the operand of Tz
+                divided by 100.
+
+        Returns:
+            The advance in thousandths of a text space unit, the unit of the
+            glyph widths.
+
+        """
+        character_widths = self.character_widths
+        default_width = character_widths["default"]
+        space_char = self.space_char
+        width = 0.0
+        for code in codes:
+            if code == space_char:
+                width += self.space_width
+            else:
+                width += character_widths.get(code, default_width)
+        spacing = self.get_spacing(codes, character_spacing=character_spacing, word_spacing=word_spacing)
+        return (width * font_size + spacing * 1000) * horizontal_scaling
 
     def can_encode(self, text: str) -> bool:
         """Check whether the font is able to encode a text string."""
