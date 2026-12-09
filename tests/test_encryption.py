@@ -13,7 +13,7 @@ import pytest
 import pypdf
 import pypdf._crypt_providers._fallback
 from pypdf import PasswordType, PdfReader, PdfWriter, Transformation
-from pypdf._crypt_providers import crypt_provider
+from pypdf._crypt_providers import aes_cbc_encrypt, crypt_provider
 from pypdf._crypt_providers._fallback import _DEPENDENCY_ERROR_STR
 from pypdf._encryption import AlgV5, CryptAES, CryptRC4, EncryptAlgorithm, Encryption, _saslprep
 from pypdf.errors import DependencyError, PdfReadError, PdfStreamError, WrongPasswordError
@@ -459,7 +459,10 @@ def test_aes_decrypt__wrong_padding(caplog):
         assert aes.decrypt(broken, strict=False) != original
         assert caplog.messages != []
         assert re.match(
-            r"^Ignoring padding error: (Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$",
+            (
+                r"^Ignoring padding error( and keeping the data unchanged, as \d+ is not a valid padding length)?: "
+                r"(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"
+            ),
             caplog.messages[0]
         )
         caplog.clear()
@@ -476,8 +479,33 @@ def test_aes_decrypt__wrong_padding(caplog):
     assert aes.decrypt(encrypted[:-2], strict=False) != original
     assert caplog.messages[0] == "Adding missing padding."
     assert re.match(
-        r"^Ignoring padding error: (Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$",
+        (
+            r"^Ignoring padding error( and keeping the data unchanged, as \d+ is not a valid padding length)?: "
+            r"(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"
+        ),
         caplog.messages[1]
+    )
+
+
+@pytest.mark.skipif(not HAS_AES, reason="No AES implementation")
+@pytest.mark.parametrize("last_byte", [0x00, 0x11, 0x2F, 0xFF])
+def test_aes_decrypt__padding_length_out_of_range(last_byte, caplog):
+    # The last byte cannot be a PKCS#7 padding length, for example with zero padding.
+    key = b"\xe8\xcd\xaeAG\xc8cMnLI\xaah\x97\x90@"
+    iv = b"\x00" * 16
+    original = b"BT /F1 12 Tf 72 712 Td (Hello) Tj ET" + b"\x00" * 11 + bytes([last_byte])
+    encrypted = iv + aes_cbc_encrypt(key, iv, original)
+
+    with pytest.raises(PdfStreamError):
+        CryptAES(key).decrypt(encrypted)
+
+    assert CryptAES(key).decrypt(encrypted, strict=False) == original
+    assert re.match(
+        (
+            rf"^Ignoring padding error and keeping the data unchanged, as {last_byte} is not a valid padding length: "
+            r"(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"
+        ),
+        caplog.messages[0]
     )
 
 
@@ -593,7 +621,10 @@ def test_reader__decryption_error_handling(caplog) -> None:
     assert len(reader.pages) == 7
     assert caplog.messages != []
     assert re.match(
-        r"^Ignoring padding error: (Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$",
+        (
+            r"^Ignoring padding error and keeping the data unchanged, as 46 is not a valid padding length: "
+            r"(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"
+        ),
         caplog.messages[0]
     )
 
