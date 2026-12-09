@@ -4214,3 +4214,70 @@ def test_reader_does_not_copy_the_stream() -> None:
     # Without copying, retained memory is a few KB; a getbuffer() copy retains >= len(data),
     # so len(data) // 2 cleanly separates normal overhead from a copied stream.
     assert after - before < len(data) // 2
+
+
+def _build_pdf_with_indirect_bodies(bodies: list) -> BytesIO:
+    """Build a minimal PDF whose objects have the given byte-string bodies."""
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = []
+    for num, body in enumerate(bodies, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (num, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(bodies) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(bodies) + 1,
+        xref,
+    )
+    return BytesIO(bytes(out))
+
+
+def test_object_whose_body_is_an_indirect_reference() -> None:
+    """This test is a regression test for issue #4603."""
+    # Object 4's body is just a reference to object 5.
+    reader = PdfReader(
+        _build_pdf_with_indirect_bodies(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R >>",
+                b"5 0 R",
+                b"<< /ProcSet [/PDF] >>",
+            ]
+        )
+    )
+    assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
+    # A second access goes through the cached-object path and resolves as well.
+    assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
+
+    # Multi-hop chains (4 -> 5 -> 6) resolve as well.
+    reader = PdfReader(
+        _build_pdf_with_indirect_bodies(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R >>",
+                b"5 0 R",
+                b"6 0 R",
+                b"<< /ProcSet [/PDF] >>",
+            ]
+        )
+    )
+    assert reader.pages[0]["/Resources"] == {"/ProcSet": ["/PDF"]}
+
+    # A self-referencing object raises LimitReachedError instead of recursing forever.
+    reader = PdfReader(
+        _build_pdf_with_indirect_bodies(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R >>",
+                b"4 0 R",
+            ]
+        )
+    )
+    with pytest.raises(LimitReachedError):
+        reader.pages[0]["/Resources"]
+    # The reader remains usable afterwards.
+    assert len(reader.pages) == 1
