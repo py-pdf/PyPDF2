@@ -4,7 +4,7 @@ import sys
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -542,6 +542,30 @@ def test_dictionary_object__read_unsized_from_stream__limit() -> None:
         DictionaryObject._read_unsized_from_stream(stream=reader.stream, pdf=reader, length=137)
 
 
+@pytest.mark.parametrize(
+    ("stream_data", "expected"),
+    [
+        pytest.param(b"", b"", id="empty"),
+        pytest.param(b"BT ET\n", b"BT ET", id="line-feed"),
+        pytest.param(b"BT ET\r", b"BT ET", id="carriage-return"),
+        pytest.param(b"BT ET\r\n", b"BT ET", id="carriage-return-line-feed"),
+        pytest.param(b"BT ET", b"BT ET", id="no-end-of-line"),
+    ],
+)
+def test_dictionary_object__read_unsized_from_stream__end_of_line(
+        stream_data: bytes, expected: bytes
+) -> None:
+    # The declared length is far too long, thus the data has to be recovered.
+    body = b"stream\n" + stream_data + b"endstream\nendobj\n"
+    stream = BytesIO(body + b"5 0 obj\n<< /Dummy 1 >>\nendobj\n")
+    pdf = mock.Mock(strict=False, xref={0: {5: len(body)}})
+    data: dict[Any, Any] = {NameObject("/Length"): NumberObject(500)}
+
+    DictionaryObject._read_stream_data(stream=stream, pdf=pdf, data=data)
+
+    assert data["__streamdata__"] == expected
+
+
 def test_content_stream__parse_content_stream__limits() -> None:
     content_stream = ContentStream(stream=None, pdf=None)
 
@@ -622,6 +646,17 @@ def test_content_stream__parse_content_stream__simple_tokens(data: bytes, caplog
         assert parse() == operations
     never_matching.match.assert_called()
     assert caplog.text == warnings
+
+
+def test_content_stream__bi_with_preceding_operands() -> None:
+    content_stream = ContentStream(stream=None, pdf=None)
+    with pytest.raises(
+        PdfReadError,
+        match=r"^Inline image operator BI must not be preceded by operands\.$",
+    ):
+        content_stream._parse_content_stream(
+            BytesIO(b"0 BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI")
+        )
 
 
 def test_content_stream__parse_content_stream__simple_tokens_without_read_object() -> None:

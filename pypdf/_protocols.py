@@ -73,7 +73,7 @@ class PdfWriterProtocol(PdfCommonDocProtocol, Protocol):
     _objects: list[Any]
     # The "PreventGC" entry holds the source document, keeping it alive while
     # the translation table is in use.
-    _id_translated: dict[int, dict[int | Literal["PreventGC"], Any]]
+    _id_translated: dict[int, dict[tuple[int, int] | Literal["PreventGC"], Any]]
 
     incremental: bool
     # Only populated in incremental mode, None otherwise.

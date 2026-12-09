@@ -55,6 +55,41 @@ from .test_images import image_similarity
 GHOSTSCRIPT_BINARY = shutil.which("gs")
 
 
+def _generation_collision_pdf() -> BytesIO:
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Refs [5 0 R 5 1 R] >>",
+        5: b"<< /Title (generation zero) >>",
+    }
+    data = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for number, body in objects.items():
+        offsets[number] = len(data)
+        data.extend(f"{number} 0 obj\n".encode())
+        data.extend(body)
+        data.extend(b"\nendobj\n")
+
+    first_xref = len(data)
+    data.extend(b"xref\n0 6\n")
+    for number in range(6):
+        if number in offsets:
+            data.extend(f"{offsets[number]:010d} 00000 n \n".encode())
+        else:
+            data.extend(b"0000000000 65535 f \n")
+    data.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\n")
+    data.extend(f"startxref\n{first_xref}\n%%EOF\n".encode())
+
+    second_offset = len(data)
+    data.extend(b"5 1 obj\n<< /Title (generation one) >>\nendobj\n")
+    second_xref = len(data)
+    data.extend(b"xref\n0 1\n0000000000 65535 f \n5 1\n")
+    data.extend(f"{second_offset:010d} 00001 n \n".encode())
+    data.extend(f"trailer\n<< /Size 6 /Root 1 0 R /Prev {first_xref} >>\n".encode())
+    data.extend(f"startxref\n{second_xref}\n%%EOF\n".encode())
+    return BytesIO(data)
+
+
 def _get_write_target(convert) -> Any:
     if convert is BytesIO:
         return BytesIO()
@@ -86,6 +121,32 @@ def test_writer_clone():
     writer = PdfWriter(clone_from=src)
     assert len(writer.pages) == 4
     assert isinstance(writer.pages[0], PageObject)
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("use_clone_from", [True, False], ids=("clone-from", "append"))
+def test_writer_clone__preserves_object_generation(strict, use_clone_from):
+    reader = PdfReader(_generation_collision_pdf(), strict=strict)
+    source_references = reader.pages[0]["/Refs"]
+    assert [(reference.idnum, reference.generation) for reference in source_references] == [(5, 0), (5, 1)]
+    assert [reference.get_object()["/Title"] for reference in source_references] == [
+        "generation zero",
+        "generation one",
+    ]
+
+    if use_clone_from:
+        writer = PdfWriter(clone_from=reader)
+    else:
+        writer = PdfWriter()
+        writer.append(reader)
+    output = BytesIO()
+    writer.write(output)
+
+    references = PdfReader(output, strict=strict).pages[0]["/Refs"]
+    assert [reference.get_object()["/Title"] for reference in references] == [
+        "generation zero",
+        "generation one",
+    ]
 
 
 def test_clone_metadata():
@@ -715,7 +776,11 @@ def test_remove_images(pdf_file_path, input_path):
 
 @pytest.mark.enable_socket
 def test_remove_images_sub_level():
-    """Cf #2035"""
+    """
+    remove_images() removes images nested in form XObjects.
+
+    Issue #2103.
+    """
     url = "https://github.com/py-pdf/pypdf/files/12394781/2210.03142-1.pdf"
     name = "iss2103.pdf"
     writer = PdfWriter(clone_from=BytesIO(get_data_from_url(url=url, name=name)))
@@ -749,7 +814,9 @@ def test_remove_text(input_path, pdf_file_path):
 
     page = reader.pages[0]
     writer.insert_page(page, 0)
+    assert writer.pages[0].extract_text()
     writer.remove_text()
+    assert writer.pages[0].extract_text() == ""
 
     # finally, write "output" to pypdf-output.pdf
     with open(pdf_file_path, "wb") as output_stream:
@@ -763,6 +830,7 @@ def test_remove_text(input_path, pdf_file_path):
         (ObjectDeletionFlag.TEXT | ObjectDeletionFlag.LINKS, (False, True, 0)),
         (ObjectDeletionFlag.ALL_ANNOTATIONS | ObjectDeletionFlag.IMAGES, (True, False, 0)),
     ],
+    ids=["text-and-drawings", "text-and-links", "annotations-and-images"],
 )
 def test_remove_objects_from_page__combined_flags(to_delete, expected):
     """Every part of a combined ObjectDeletionFlag is removed."""
@@ -902,6 +970,7 @@ def test_remove_text_all_operators(pdf_file_path):
     page = reader.pages[0]
     writer.insert_page(page, 0)
     writer.remove_text()
+    assert writer.pages[0].extract_text() == ""
 
     # finally, write "output" to pypdf-output.pdf
     with open(pdf_file_path, "wb") as output_stream:
@@ -1063,6 +1132,7 @@ def test_fill_form_with_qualified():
 @pytest.mark.parametrize(
     ("use_128bit", "user_password", "owner_password"),
     [(True, "userpwd", "ownerpwd"), (False, "userpwd", "ownerpwd")],
+    ids=["128-bit-key", "40-bit-key"],
 )
 def test_encrypt(use_128bit, user_password, owner_password, pdf_file_path):
     reader = PdfReader(RESOURCE_ROOT / "form.pdf")
@@ -1208,6 +1278,7 @@ def test_add_outline_item__page_number_invalid_type():
         (True, 2),
         (False, -2),
     ],
+    ids=["open", "closed"],
 )
 def test_add_outline_item_nested_count(is_open, expected_count):
     """Issue #2994: /Count must propagate correctly across multiple children."""
@@ -1448,7 +1519,13 @@ def test_named_destination_index__titles_which_are_not_strings():
     assert index.contains(names, "b")
 
 
-@pytest.mark.parametrize("catalog_dests", [False, True])
+@pytest.mark.parametrize(
+    "catalog_dests",
+    [
+        pytest.param(False, id="names-tree-only"),
+        pytest.param(True, id="with-catalog-dests"),
+    ],
+)
 def test_resolve_links__named_destinations(catalog_dests):
     source = PdfWriter()
     source.add_blank_page(width=100, height=100)
@@ -1517,9 +1594,9 @@ def test_append_with_direct_dests_dictionary():
 
 def test_add_named_destination_sort_order(pdf_file_path):
     """
-    Issue #1927 does not appear.
+    add_named_destination() keeps the named destinations sorted.
 
-    add_named_destination() maintains the named destination list sort order
+    Issue #1927.
     """
     writer = PdfWriter()
 
@@ -1690,7 +1767,13 @@ def test_append_preserves_internal_link_annotation():
 
 
 @pytest.mark.parametrize("operation", ["append", "merge", "add_page"])
-@pytest.mark.parametrize("exclude_annotations", [False, True])
+@pytest.mark.parametrize(
+    "exclude_annotations",
+    [
+        pytest.param(False, id="with-annotations"),
+        pytest.param(True, id="without-annotations"),
+    ],
+)
 def test_transfer_internal_links_without_spurious_warnings(
     operation, exclude_annotations, caplog
 ):
@@ -1801,7 +1884,11 @@ def test_malformed_link_destination_does_not_crash_transfer(annotation):
 
 
 def test_io_streams():
-    """This is the example from the docs ("Streaming data")."""
+    """
+    A document can be read from and written to a BytesIO stream.
+
+    This is the example "Streaming data" of the docs.
+    """
     filepath = RESOURCE_ROOT / "pdflatex-outline.pdf"
     with open(filepath, "rb") as fh:
         bytes_stream = BytesIO(fh.read())
@@ -1827,7 +1914,11 @@ def test_regression_issue670(pdf_file_path):
 
 
 def test_issue301():
-    """Test with invalid stream length object."""
+    """
+    A document with an invalid stream length object can be copied.
+
+    Issue #301.
+    """
     with open(RESOURCE_ROOT / "issue-301.pdf", "rb") as f:
         reader = PdfReader(f)
         writer = PdfWriter()
@@ -1848,19 +1939,6 @@ def test_append_pages_from_reader_append():
 
 @pytest.mark.enable_socket
 @pytest.mark.slow
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
-def test_sweep_indirect_references_nullobject_exception(pdf_file_path):
-    # TODO: Check this more closely... this looks weird
-    url = "https://github.com/user-attachments/files/18381699/tika-924666.pdf"
-    name = "tika-924666.pdf"
-    reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    merger = PdfWriter()
-    merger.append(reader)
-    merger.write(pdf_file_path)
-
-
-@pytest.mark.enable_socket
-@pytest.mark.slow
 @pytest.mark.parametrize(
     ("url", "name"),
     [
@@ -1874,6 +1952,7 @@ def test_sweep_indirect_references_nullobject_exception(pdf_file_path):
         ),
         ("https://github.com/py-pdf/pypdf/files/10715624/test.pdf", "iss1627.pdf"),
     ],
+    ids=["tika-924666", "tika-922840", "issue-1627"],
 )
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_some_appends(pdf_file_path, url, name):
@@ -1971,6 +2050,9 @@ def test_add_single_annotation(pdf_file_path):
         "/T": "moose",
     }
     writer.add_annotation(0, annot_dict)
+    annotation = writer.pages[0]["/Annots"][-1].get_object()
+    assert annotation["/Subtype"] == "/Text"
+    assert annotation["/Contents"] == "Note in second paragraph"
 
     # Inspect manually by adding 'assert False' and viewing the PDF
     with open(pdf_file_path, "wb") as fp:
@@ -2534,8 +2616,10 @@ def test_iss1767():
 @pytest.mark.enable_socket
 def test_named_dest_page_number():
     """
-    Closes iss471
-    tests appending with named destinations as integers
+    append() keeps named destinations whose page is a page number.
+
+    The numbers are offset by the pages already in the writer, and a destination
+    to a null page is dropped. Issue #471.
     """
     url = "https://github.com/py-pdf/pypdf/files/10704333/central.pdf"
     name = "central.pdf"
@@ -2636,6 +2720,45 @@ def test_update_form_fields(caplog, tmp_path):
     )
 
     Path(write_data_here).unlink()
+
+
+def test_update_form_fields__flatten_only_keeps_btn_value():
+    """
+    Regression test for issue #4526.
+    Flattening with value=None must leave the current button state
+    untouched (/V and /AS preserved).
+    """
+    # Checkbox: tick it, then flatten without providing a new value.
+    writer = PdfWriter(clone_from=RESOURCE_ROOT / "pdflatex-forms.pdf")
+    writer.update_page_form_field_values(writer.pages[0], {"Check": "/Yes"}, auto_regenerate=False)
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+    flds = PdfReader(stream).get_fields()
+    assert flds["Check"]["/V"] == "/Yes"
+    assert flds["Check"].indirect_reference.get_object()["/AS"] == "/Yes"
+    stream.seek(0)
+
+    writer = PdfWriter(clone_from=stream)
+    writer.update_page_form_field_values(writer.pages[0], {"Check": None}, flatten=True)
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+    flds = PdfReader(stream).get_fields()
+    assert flds["Check"]["/V"] == "/Yes"
+    assert flds["Check"].indirect_reference.get_object()["/AS"] == "/Yes"
+
+    # Radio button: the selected option must be preserved as well.
+    writer = PdfWriter(clone_from=RESOURCE_ROOT / "FormTestFromOo.pdf")
+    writer.update_page_form_field_values(writer.pages[0], {"RadioGroup1": "/2"}, auto_regenerate=False)
+    writer.update_page_form_field_values(writer.pages[0], {"RadioGroup1": None}, flatten=True)
+    stream = BytesIO()
+    writer.write(stream)
+    stream.seek(0)
+    flds = PdfReader(stream).get_fields()
+    assert flds["RadioGroup1"]["/V"] == "/2"
+    assert flds["RadioGroup1"]["/Kids"][0].get_object()["/AS"] == "/Off"
+    assert flds["RadioGroup1"]["/Kids"][1].get_object()["/AS"] == "/2"
 
 
 def test_add_apstream_object():
@@ -3157,7 +3280,11 @@ def test_clone_from__keep_file_identifier_bytes(file_identifier):
 
 @pytest.mark.enable_socket
 def test_germanfields():
-    """Cf #2035"""
+    """
+    Form values with æ, ø and å are written as single bytes in the field font.
+
+    See #2035.
+    """
     url = "https://github.com/py-pdf/pypdf/files/12194195/test.pdf"
     name = "germanfields.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
@@ -3624,10 +3751,16 @@ def test_reattach_fields__null_entries(acro_form, fields, annotations):
 @pytest.mark.parametrize(
     ("url", "name"),
     [
-        # /AcroForm refers to an object that does not exist
-        ("https://github.com/user-attachments/files/18381733/tika-961883.pdf", "tika-961883.pdf"),
-        # /Annots of a page is null
-        ("https://github.com/user-attachments/files/25507697/sample.pdf", "issue3656.pdf"),
+        pytest.param(
+            "https://github.com/user-attachments/files/18381733/tika-961883.pdf",
+            "tika-961883.pdf",
+            id="acroform-refers-to-missing-object",
+        ),
+        pytest.param(
+            "https://github.com/user-attachments/files/25507697/sample.pdf",
+            "issue3656.pdf",
+            id="annots-null",
+        ),
     ],
 )
 def test_reattach_fields__real_files(url, name):
@@ -3775,14 +3908,23 @@ def test_no_resource_for_14_std_fonts():
 
 @pytest.mark.enable_socket
 def test_field_box_upside_down():
-    """Cf #2724"""
+    """
+    A field whose /Rect gives its top edge first gets a positive size.
+
+    The /Rect of the field FreightTrainMiles is
+    [45.8728 496.338 152.168 484.503]. A rectangle may be given by any two
+    diagonally opposite corners (ISO 32000-2:2020, 7.9.5), so the appearance
+    has the /BBox [0 0 106.295 11.835], and its text is clipped to that box,
+    as the field has no border. Reported in #2724, where such fields were not
+    shown after filling them.
+    """
     url = "https://github.com/user-attachments/files/15996356/FRA.F.6180.55.pdf"
     name = "iss2724.pdf"
     writer = PdfWriter(BytesIO(get_data_from_url(url=url, name=name)))
     writer.update_page_form_field_values(None, {"FreightTrainMiles": "0"})
     assert  (
-        b"q\n/Tx BMC \nq\n2 0 100.295 11.835 re\n"
-        b"W\nBT\n/Arial 8.0 Tf 0 g\n2 3.046 Td\n(0) Tj\nET\n"
+        b"q\n/Tx BMC \nq\n0 0 106.295 11.835 re\n"
+        b"W\nn\nBT\n/Arial 8.0 Tf 0 g\n2 3.046 Td\n(0) Tj\nET\n"
         b"Q\nEMC\nQ\n"
     ) in writer.pages[0]["/Annots"][13].get_object()["/AP"]["/N"].get_data()
     box = writer.pages[0]["/Annots"][13].get_object()["/AP"]["/N"]["/BBox"]
@@ -3967,12 +4109,14 @@ def test_compress_identical_objects__keeps_encryption():
     assert reader.pages[0].extract_text().startswith("The Crazy Ones")
 
 
+@pytest.mark.samples
 @pytest.mark.parametrize(
     "pdf_path",
     [
         SAMPLE_ROOT / "001-trivial" / "minimal-document.pdf",
         SAMPLE_ROOT / "011-google-doc-document" / "google-doc-document.pdf",
     ],
+    ids=["minimal-document", "google-doc-document"],
 )
 def test_compress_identical_objects__after_removing_an_appended_copy(pdf_path: Path) -> None:
     """
@@ -4017,9 +4161,10 @@ def test_compress_identical_objects__deprecation():
 
 
 def test_set_need_appearances_writer():
-    """Minimal test for coverage"""
+    """set_need_appearances_writer() sets /NeedAppearances in a new form."""
     writer = PdfWriter()
     writer.set_need_appearances_writer()
+    assert writer.root_object["/AcroForm"]["/NeedAppearances"]
 
 
 def test_utf16_metadata():
@@ -4303,8 +4448,7 @@ def test_writer_reader_attribute_always_present():
 def test_id_translated_holds_the_source_document():
     """
     Each `_id_translated` entry keeps the source document alive under a
-    "PreventGC" key alongside the integer idnum mappings, so the mapping is
-    keyed by `int | str` rather than by `int` alone.
+    "PreventGC" key alongside the `(idnum, generation)` mappings.
     """
     source = PdfWriter()
     source.add_blank_page(72, 72)
@@ -4318,16 +4462,19 @@ def test_id_translated_holds_the_source_document():
     assert writer._id_translated
     for translated in writer._id_translated.values():
         assert translated["PreventGC"] is not None
-        # The remaining entries are the idnum -> idnum mappings.
         assert all(
-            isinstance(value, int)
+            isinstance(key, tuple) and len(key) == 2 and isinstance(value, int)
             for key, value in translated.items()
             if key != "PreventGC"
         )
 
 
 def test_incremental_read():
-    """Test for #3116"""
+    """
+    An incremental writer reads all objects and adds nothing without changes.
+
+    Issue #3116.
+    """
     writer = PdfWriter()
     writer.add_blank_page(72, 72)
     stream0 = BytesIO()
@@ -4345,7 +4492,7 @@ def test_incremental_read():
     writer.write(stream1)
 
     # nothing modified, so nothing added = ideal situation
-    assert stream1.getvalue() == stream1.getvalue()
+    assert stream1.getvalue() == stream0.getvalue()
 
     stream0.seek(0, 0)
     writer = PdfWriter(stream0, incremental=True)
@@ -4995,7 +5142,13 @@ def test_box_preferences_reject_other_names(preference):
         setattr(viewer_preferences, preference, "/Nonsense")
 
 
-@pytest.mark.parametrize("values", [[1], [1, 2, 3]])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([1], id="one-value"),
+        pytest.param([1, 2, 3], id="three-values"),
+    ],
+)
 def test_print_pagerange_rejects_an_odd_length(values):
     """The array holds first/last page pairs, so an odd length is incomplete."""
     writer = PdfWriter()
@@ -5007,7 +5160,14 @@ def test_print_pagerange_rejects_an_odd_length(values):
         )
 
 
-@pytest.mark.parametrize("values", [[], [1, 10], [1, 10, 20, 30]])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([], id="no-pairs"),
+        pytest.param([1, 10], id="one-pair"),
+        pytest.param([1, 10, 20, 30], id="two-pairs"),
+    ],
+)
 def test_print_pagerange_accepts_page_pairs(values):
     writer = PdfWriter()
     writer.add_blank_page(100, 100)
@@ -5642,3 +5802,52 @@ def test_merge_page__annotations_maximum_per_page() -> None:
         match=r"^Maximum annotations per page exceeded: 15 > 5\.$",
     ):
         left_page.merge_page(right.pages[0])
+
+
+@pytest.mark.parametrize(
+    ("method_name", "extra_parameters"),
+    [
+        pytest.param("append", (), id="append"),
+        pytest.param("merge", (None, ), id="merge")
+    ]
+)
+def test_get_filtered_outline__outline_maximum_entries(method_name: str, extra_parameters: tuple[Any]) -> None:
+    source = PdfWriter()
+    source.add_blank_page(72, 72)
+    for i in range(20):
+        source.add_outline_item(title=f"o{i}", page_number=0)
+    buffer = BytesIO()
+    source.write(buffer)
+    reader = PdfReader(BytesIO(buffer.getvalue()))
+
+    writer = PdfWriter()
+    method = getattr(writer, method_name)
+    with apply_configuration(outline_maximum_entries=5), pytest.raises(
+            LimitReachedError, match=r"^Maximum outline entry limit reached: 6 > 5\.$",
+    ):
+        method(*extra_parameters, fileobj=reader)
+
+
+@pytest.mark.parametrize(
+    ("method_name", "extra_parameters"),
+    [
+        pytest.param("append", (), id="append"),
+        pytest.param("merge", (None, ), id="merge")
+    ]
+)
+def test_get_filtered_outline__outline_maximum_depth(method_name: str, extra_parameters: tuple[Any]) -> None:
+    source = PdfWriter()
+    source.add_blank_page(72, 72)
+    root = source.add_outline_item(title="root", page_number=0)
+    mid = source.add_outline_item(title="mid", page_number=0, parent=root)
+    source.add_outline_item(title="deep", page_number=0, parent=mid)
+    buffer = BytesIO()
+    source.write(buffer)
+    reader = PdfReader(BytesIO(buffer.getvalue()))
+
+    writer = PdfWriter()
+    method = getattr(writer, method_name)
+    with apply_configuration(outline_maximum_depth=1), pytest.raises(
+            LimitReachedError, match=r"^Maximum outline depth reached: 2 > 1\.$",
+    ):
+        method(*extra_parameters, fileobj=reader)

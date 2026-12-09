@@ -1,4 +1,5 @@
 """Test the pypdf.filters module."""
+import base64
 import os
 import random
 import string
@@ -18,6 +19,8 @@ import pytest
 from PIL import Image, ImageOps
 
 from pypdf import PdfReader, PdfWriter, apply_configuration
+from pypdf._codecs._codecs import LzwCodec
+from pypdf._codecs._predictors import Predictor
 from pypdf.errors import DependencyError, DeprecationError, LimitReachedError, PdfReadError, PdfStreamError
 from pypdf.filters import (
     ASCII85Decode,
@@ -175,7 +178,7 @@ def test_ascii85decode_with_overflow():
     )
 
     for i in inputs:
-        with pytest.raises(ValueError, match=r"^Non-Ascii85 digit found: "):
+        with pytest.raises(PdfStreamError, match=r"Non-Ascii85 digit found: "):
             ASCII85Decode.decode(i)
 
 
@@ -674,15 +677,30 @@ def test_ascii85decode__invalid_end__recoverable(caplog):
 def test_ascii85decode__non_recoverable(caplog):
     # Without our custom handling, this would complain about the final `~>` being missing.
     data = "äöüß"
-    with pytest.raises(ValueError, match="Non-Ascii85 digit found: Ã"):
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found: Ã"):
         ASCII85Decode.decode(data)
     assert "Ignoring missing Ascii85 end marker." in caplog.text
     caplog.clear()
 
     data += "~>"
-    with pytest.raises(ValueError, match="Non-Ascii85 digit found: Ã"):
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found: Ã"):
         ASCII85Decode.decode(data)
     assert caplog.text == ""
+
+
+def test_ascii85decode__overflow_group():
+    # A group larger than 2**32 - 1 is not recoverable either and must not
+    # leak the ValueError of the standard library.
+    with pytest.raises(PdfStreamError, match="Ascii85 overflow"):
+        ASCII85Decode.decode("<~u~>")
+
+
+def test_ascii85decode__error_is_pypdf_exception():
+    """The decode failure must stay within the PyPdfError hierarchy (#4522)."""
+    a85 = bytearray(base64.a85encode(b"BT (Hello World) Tj ET", adobe=True))
+    a85[10] = ord("v")  # corrupt one digit
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found"):
+        ASCII85Decode.decode(bytes(a85))
 
 
 def test_ascii85decode__ignore_whitespaces(caplog):
@@ -1267,6 +1285,27 @@ def test_lzwdecode__invalid_first_code():
         LZWDecode.decode(data=lzw_data)
 
 
+@pytest.mark.parametrize(
+    ("predictor", "predicted"),
+    [
+        # PNG predictors: Sub for the first row, Up for the second row.
+        (12, b"\x01\x0a\x14\x1e\x1e\x1e\x1e\x02\x01\x01\x01\x01\x01\x01"),
+        # TIFF predictor: horizontal differencing, no filter byte.
+        (2, b"\x0a\x14\x1e\x1e\x1e\x1e\x0b\x15\x1f\x1e\x1e\x1e"),
+    ],
+    ids=["png", "tiff"],
+)
+def test_lzwdecode__predictor(predictor, predicted):
+    parameters = DictionaryObject({
+        NameObject("/Predictor"): NumberObject(predictor),
+        NameObject("/Colors"): NumberObject(3),
+        NameObject("/Columns"): NumberObject(2),
+    })
+    encoded = LzwCodec().encode(predicted)
+
+    assert LZWDecode.decode(encoded, parameters) == b"\x0a\x14\x1e\x28\x32\x3c\x0b\x15\x1f\x29\x33\x3d"
+
+
 @pytest.mark.timeout(10)  # Has been 20 seconds before.
 def test_flatedecode__decode_png_prediction__speed():
     columns = 4096
@@ -1279,7 +1318,7 @@ def test_flatedecode__decode_png_prediction__speed():
         raw[row * row_length] = 0
     data = bytes(raw)
 
-    FlateDecode._decode_png_prediction(data=data, columns=columns, row_length=row_length)
+    Predictor._decode_png_prediction(data=data, columns=columns, row_length=row_length)
 
 
 _LOW_BIT_DEPTH_PNG_PREDICTION = pytest.mark.xfail(
@@ -1373,7 +1412,7 @@ def test_flatedecode__decode_png_prediction__matches_png_decoder(color_type, byt
     with Image.open(BytesIO(png)) as image:
         expected = image.tobytes()
 
-    assert FlateDecode._decode_png_prediction(data=bytes(data), columns=columns, row_length=row_length) == expected
+    assert Predictor._decode_png_prediction(data=bytes(data), columns=columns, row_length=row_length) == expected
 
 
 _FLATE_IMAGE_DATA = (

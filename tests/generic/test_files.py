@@ -714,6 +714,113 @@ def test_embedded_file__load__nested_kids_and_cycle() -> None:
     assert [attachment.name for attachment in EmbeddedFile._load(writer.root_object, strict=True)] == ["a.txt"]
 
 
+def _create_writer_with_two_attachments_named_a() -> tuple[PdfWriter, DictionaryObject, ArrayObject, ArrayObject]:
+    """
+    Create a writer with two attachments named a.txt.
+
+    Return the writer, its /EmbeddedFiles tree root without /Names, and the
+    two /Names pairs it had.
+    """
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.add_attachment("a.txt", b"shared")
+    writer.add_attachment("a.txt", b"other")
+    names = writer.root_object["/Names"]
+    assert isinstance(names, DictionaryObject)
+    files = names["/EmbeddedFiles"]
+    assert isinstance(files, DictionaryObject)
+    pairs = files["/Names"]
+    assert isinstance(pairs, ArrayObject)
+    del files["/Names"]
+    return writer, files, ArrayObject(pairs[:2]), ArrayObject(pairs[2:])
+
+
+def test_embedded_file__load__shared_names_array() -> None:
+    """
+    A /Names array shared by several name tree leaves lists its files once.
+
+    ISO 32000-2:2020, 7.9.6 (Name trees): the /Names array of a leaf holds its
+    key-value pairs. A file referencing one indirect /Names array from many
+    leaves would otherwise multiply its attachments. A different leaf with the
+    same key is still listed.
+    """
+    writer, files, shared, other = _create_writer_with_two_attachments_named_a()
+    shared_ref = writer._add_object(shared)
+    files[NameObject("/Kids")] = ArrayObject(
+        [DictionaryObject({NameObject("/Names"): shared_ref}) for _ in range(3)]
+        + [DictionaryObject({NameObject("/Names"): other})]
+    )
+    stream = BytesIO()
+    writer.write(stream)
+
+    reader = PdfReader(stream)
+
+    assert len(list(reader.attachment_list)) == 2
+    assert dict(reader.attachments) == {"a.txt": [b"shared", b"other"]}
+
+
+def test_embedded_file__load__shared_kids_array() -> None:
+    """
+    A /Kids array shared by name tree nodes lists its leaves once, in order.
+
+    ISO 32000-2:2020, 7.9.6 (Name trees): intermediate nodes reference their
+    children through /Kids. Here two intermediate nodes reference the same
+    indirect /Kids array, followed by a third leaf.
+    """
+    writer, files, first, second = _create_writer_with_two_attachments_named_a()
+    files[NameObject("/Names")] = ArrayObject()
+    writer.add_attachment("b.txt", b"b")
+    third = files["/Names"]
+    del files["/Names"]
+    kids_ref = writer._add_object(
+        ArrayObject(
+            [
+                writer._add_object(DictionaryObject({NameObject("/Names"): first})),
+                writer._add_object(DictionaryObject({NameObject("/Names"): second})),
+            ]
+        )
+    )
+    files[NameObject("/Kids")] = ArrayObject(
+        [
+            DictionaryObject({NameObject("/Kids"): kids_ref}),
+            DictionaryObject({NameObject("/Kids"): kids_ref}),
+            DictionaryObject({NameObject("/Names"): third}),
+        ]
+    )
+    stream = BytesIO()
+    writer.write(stream)
+
+    reader = PdfReader(stream)
+
+    assert [(attachment.name, attachment.content) for attachment in reader.attachment_list] == [
+        ("a.txt", b"shared"),
+        ("a.txt", b"other"),
+        ("b.txt", b"b"),
+    ]
+
+
+def test_embedded_file__create__shared_names_array() -> None:
+    """
+    Adding an attachment keeps one copy of a shared /Names array.
+
+    ISO 32000-2:2020, 7.9.6 (Name trees): adding an attachment flattens the
+    /Kids-based tree into a single /Names array on the root node.
+    """
+    writer, files, shared, other = _create_writer_with_two_attachments_named_a()
+    shared_ref = writer._add_object(shared)
+    files[NameObject("/Kids")] = ArrayObject(
+        [writer._add_object(DictionaryObject({NameObject("/Names"): shared_ref})) for _ in range(3)]
+        + [writer._add_object(DictionaryObject({NameObject("/Names"): other}))]
+    )
+
+    writer.add_attachment("b.txt", b"b")
+
+    flattened = files["/Names"]
+    assert isinstance(flattened, ArrayObject)
+    assert [name for name in flattened if isinstance(name, str)] == ["a.txt", "a.txt", "b.txt"]
+    assert dict(writer.attachments) == {"a.txt": [b"shared", b"other"], "b.txt": [b"b"]}
+
+
 def test_embedded_file__create__neither_kids_nor_names() -> None:
     writer = PdfWriter()
     writer.add_blank_page(100, 100)

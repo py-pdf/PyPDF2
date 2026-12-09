@@ -153,7 +153,7 @@ def _get_max_pdf_version_header(header1: str, header2: str) -> str:
 
 
 WHITESPACES = (b"\x00", b"\t", b"\n", b"\f", b"\r", b" ")
-WHITESPACES_AS_BYTES = b"".join(WHITESPACES)
+WHITESPACES_AS_BYTES: bytes = b"".join(WHITESPACES)
 WHITESPACES_AS_REGEXP = b"[" + WHITESPACES_AS_BYTES + b"]"
 
 
