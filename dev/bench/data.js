@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796810936117,
+  "lastUpdate": 1796811041595,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -187117,6 +187117,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.034796706102237604",
             "extra": "mean: 860.5747367999925 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hwzhao761@gmail.com",
+            "name": "Zephyr761",
+            "username": "Zephyr761"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "327d95381153685aad4d3a150bb44223e4947915",
+          "message": "BUG: Decode image masks without BitsPerComponent (#4590)\n\n* BUG: Decode image masks without BitsPerComponent\n\nUse one bit per sample when an image mask omits its bit depth. Report a PdfReadError when a Flate image still has no color mode.\n\nCloses #4583.\n\nCode and tests prepared with OpenAI Codex (GPT-6) assistance.\n\n* BUG: Preserve Flate errors for non-mask images\n\nKeep the missing bit depth fix for image masks and restore the existing Pillow error for other images with no color mode.\n\n* improve wording\n\n---------\n\nCo-authored-by: Zephyr761 <260052303+Zephyr761@users.noreply.github.com>\nCo-authored-by: Stefan <96178532+stefan6419846@users.noreply.github.com>",
+          "timestamp": "2026-12-09T11:07:23+01:00",
+          "tree_id": "8ed6050d4e6d5348251369c73b11da272f0c5530",
+          "url": "https://github.com/py-pdf/pypdf/commit/327d95381153685aad4d3a150bb44223e4947915"
+        },
+        "date": 1796811031063,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 70.5030480832696,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00975589776782458",
+            "extra": "mean: 14.18378392404995 msec\nrounds: 79"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 57.119071960700744,
+            "unit": "iter/sec",
+            "range": "stddev: 0.007963798995688585",
+            "extra": "mean: 17.507287245283383 msec\nrounds: 53"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 1.9815059691230617,
+            "unit": "iter/sec",
+            "range": "stddev: 0.019680443707432077",
+            "extra": "mean: 504.6666603999995 msec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 57.12412536009667,
+            "unit": "iter/sec",
+            "range": "stddev: 0.015724914944319324",
+            "extra": "mean: 17.50573848958285 msec\nrounds: 96"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.36400802936220433,
+            "unit": "iter/sec",
+            "range": "stddev: 0.03411355502633934",
+            "extra": "mean: 2.747192147800001 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.968458682607774,
+            "unit": "iter/sec",
+            "range": "stddev: 0.017442600419103952",
+            "extra": "mean: 508.0116787999941 msec\nrounds: 5"
           }
         ]
       }
