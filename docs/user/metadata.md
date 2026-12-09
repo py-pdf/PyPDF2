@@ -124,6 +124,8 @@ writer.metadata = None
 writer.write("out-meta-remove.pdf")
 ```
 
+Setting `writer.metadata = None` removes only the regular `/Info` metadata. It does not remove an XMP metadata stream. To remove both, also set `writer.xmp_metadata = None`.
+
 ## Reading XMP metadata
 
 ```{testcode}
