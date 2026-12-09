@@ -163,6 +163,8 @@ def test_image_new_property():
     ]
     assert len(reader.pages[0].images.items()) == 36
     assert reader.pages[0].images[0].name == "I0.png"
+    for image in reader.pages[0].images:
+        _ = image.image
 
     expected_image_url = "https://github.com/user-attachments/assets/4292a195-9c28-44cf-bd83-2d5522cfbde6"
     expected_image_name = "pdf_font_garbled_image30_unpremultiplied.png"
@@ -335,6 +337,7 @@ def test_bi_in_text():
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     assert reader.pages[0].images.keys() == ["~0~"]
     assert reader.pages[0].images[0].name == "~0~.png"
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -409,7 +412,7 @@ def test_oserror():
     url = "https://github.com/py-pdf/pypdf/files/13127130/Binance.discovery.responses.2.gov.uscourts.dcd.256060.140.1.pdf"
     name = "iss2265.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[2].images[1]
+    reader.pages[2].images[1].image
     # Due to errors in translation in pillow we may not get
     # the correct image. Therefore we cannot use `image_similarity`.
 
@@ -474,7 +477,8 @@ def test_large_compressed_image():
         BytesIO(get_data_from_url(url=url, name="file_with_large_compressed_image.pdf"))
     )
     with apply_configuration(image_maximum_buffer_size=80_000_000):
-        list(reader.pages[0].images)
+        for image in reader.pages[0].images:
+            assert image.image is not None
 
 
 @pytest.mark.timeout(timeout=1, method="thread")
@@ -556,6 +560,8 @@ def test_inline_image_extraction():
         "~14~",
         "~15~",
     ]
+    for image in writer.pages[0].images:
+        assert image.image is not None
 
     url = "https://github.com/py-pdf/pypdf/files/15233597/bug1065245.pdf"
     name = "iss2598c.pdf"
@@ -674,7 +680,8 @@ def test_no_filter_with_colorspace_as_list():
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
 
     page = reader.pages[0]
-    page.images.items()
+    for image in page.images:
+        assert image.image is not None
 
 
 @pytest.mark.parametrize("tail", [b"", b"\n", b"\nQ\n"])
@@ -1141,7 +1148,8 @@ def test_inline_image__custom_color_space_resources__not_a_dictionary():
     stream.seek(0)
 
     with pytest.raises(PdfReadError, match=r"^Cannot find resource entry /CS0 for /CS$"):
-        list(PdfReader(stream).pages[0].images)
+        for image in PdfReader(stream).pages[0].images:
+            assert image.image is not None
 
 
 def test_inline_image__custom_color_space__resolved_from_resources():
@@ -1162,6 +1170,8 @@ def test_inline_image__custom_color_space__resolved_from_resources():
 
     images = list(PdfReader(stream).pages[0].images)
     assert len(images) == 1
+    for image in images:
+        assert image.image is not None
 
 
 def test_images__identifiers_are_listed_once():
@@ -1311,3 +1321,23 @@ def test_image_file__stream__error_cases() -> None:
     image_file = ImageFile(_is_inline=False)
     with pytest.raises(ValueError, match=r"^Image indirect reference is missing\.$"):
         _ = image_file._stream
+
+
+@pytest.mark.samples
+@pytest.mark.parametrize(
+    ("directory", "filename"),
+    [
+        pytest.param("008-reportlab-inline-image", "inline-image.pdf", id="inline"),
+        pytest.param("007-imagemagick-images", "imagemagick-lzw.pdf", id="regular"),
+    ]
+)
+def test_image_file__width_height(directory: str, filename: str) -> None:
+    reader = PdfReader(SAMPLE_ROOT / directory / filename)
+    image = reader.pages[0].images[0]
+    assert image.width == 16
+    assert image.height == 16
+    assert image._image_data is None  # Image not loaded yet.
+    assert image.image.size == (16, 16)
+    assert image._image_data is not None  # Image loaded now.
+
+    assert image.is_inline is ("inline" in filename)

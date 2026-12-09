@@ -1025,6 +1025,8 @@ def test_inline_images():
     name = "iss2598c.pdf"  # test data also used in test_images.py/test_inline_image_extraction()
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     assert len(reader.pages[0].images) == 3
+    for image in reader.pages[0].images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket

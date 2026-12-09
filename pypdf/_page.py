@@ -484,6 +484,16 @@ class ImageFile:
         """Image data as PIL image."""
         return self._load().image
 
+    @property
+    def width(self) -> int | None:
+        """The image width as declared on the stream."""
+        return self._stream.get(ImageAttributes.WIDTH)
+
+    @property
+    def height(self) -> int | None:
+        """The image height as declared on the stream."""
+        return self._stream.get(ImageAttributes.HEIGHT)
+
     def replace(self, new_image: Image, **kwargs: Any) -> None:
         """
         Replace the image with a new PIL image.
