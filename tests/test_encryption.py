@@ -591,6 +591,38 @@ def test_aes256_decrypt_does_not_call_md5(monkeypatch):
     reader.pages[0].extract_text()
 
 
+@pytest.mark.skipif(not HAS_AES, reason="No AES implementation")
+def test_reader__decryption_error_handling(caplog) -> None:
+    """A string with broken padding aborts a strict read and is only logged otherwise."""
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.root_object[NameObject("/Lang")] = TextStringObject("en-GB")
+    writer.encrypt(user_password="", algorithm="AES-128")
+    output = BytesIO()
+    writer.write(output)
+
+    # The encrypted /Lang value is a CBC initialisation vector followed by a single block.
+    # XOR-ing the padding length into the last byte of the initialisation vector turns the
+    # final plaintext byte into 0x00, which is not a valid PKCS#7 padding length.
+    data = output.getvalue()
+    encrypted = re.search(rb"/Lang <([0-9a-f]{64})>", data)[1]
+    tampered = bytearray(bytes.fromhex(encrypted.decode()))
+    tampered[15] ^= 16 - len(b"en-GB")
+    data = data.replace(encrypted, tampered.hex().encode())
+
+    reader = PdfReader(BytesIO(data), strict=False)
+    assert len(reader.pages) == 1
+    assert caplog.messages != []
+    assert re.match(
+        r"^Ignoring padding error: (Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$",
+        caplog.messages[0]
+    )
+
+    with pytest.raises(PdfStreamError, match=r"^(Invalid padding bytes|(PKCS#7 p|P)adding is incorrect)\.$"):
+        reader = PdfReader(BytesIO(data), strict=True)
+        _ = list(reader.pages)
+
+
 @pytest.mark.enable_socket
 @pytest.mark.skipif(not HAS_AES, reason="No AES implementation")
 def test_reader__signature_contents_of_encrypted_document(caplog) -> None:
@@ -598,6 +630,9 @@ def test_reader__signature_contents_of_encrypted_document(caplog) -> None:
     url = "https://github.com/user-attachments/files/26631168/757.pdf"
     name = "issue3725.pdf"
     data = get_data_from_url(url=url, name=name)
+    # The signature value is the only long hexadecimal /Contents string in this file. Taking it
+    # from the raw bytes gives the expected value without going through pypdf's own decryption,
+    # both for the file itself and for the output written below.
     contents_pattern = re.compile(rb"/Contents\s*<([0-9A-Fa-f]{64,})>")
     expected = bytes.fromhex(contents_pattern.search(data)[1].decode())
     assert expected.startswith(b"\x30\x82")  # DER-encoded CMS signature
@@ -609,7 +644,8 @@ def test_reader__signature_contents_of_encrypted_document(caplog) -> None:
     assert signature["/Contents"] == expected
     assert caplog.messages == []
 
-    # The unencrypted /Metadata stream of this file is only readable in non-strict mode.
+    # Cloning uses a non-strict reader, as the /Metadata stream of this file is unencrypted,
+    # which looks like a separate matter.
     writer = PdfWriter(clone_from=PdfReader(BytesIO(data)))
     writer.encrypt(user_password="", algorithm="AES-128")
     output = BytesIO()
