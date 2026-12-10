@@ -41,6 +41,7 @@ from pypdf.generic import (
     ContentStream,
     DecodedStreamObject,
     DictionaryObject,
+    EncodedStreamObject,
     IndirectObject,
     NameObject,
     NullObject,
@@ -1181,6 +1182,74 @@ def test_deprecate_inline_image_filters():
             match=r"^The filter name /CCF is deprecated and has been removed in pypdf 7\.0\.0\. Use /CCITTFaxDecode instead\.$"  # noqa: E501
     ):
         decode_stream_data(stream)
+
+
+def test_decode_stream_data__filter_abbreviation_in_file(caplog):
+    """
+    A filter abbreviation in a stream read from a file is decoded with a warning in non-strict mode.
+
+    This test is a regression test for issue #4371
+    """
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=72, height=72)
+    content = DecodedStreamObject()
+    content.set_data(b"0 0 m 72 72 l S")
+    page.replace_contents(content)
+    page.compress_content_streams()
+    output = BytesIO()
+    writer.write(output)
+    # Padding keeps the xref offsets valid.
+    data = output.getvalue().replace(b"/Filter /FlateDecode", b"/Filter /Fl" + b" " * 9)
+
+    reader = PdfReader(BytesIO(data))
+    assert reader.pages[0].get_contents().get_data() == b"0 0 m 72 72 l S"
+    assert caplog.messages == ["Filter abbreviation /Fl is only allowed for inline images, using /FlateDecode."]
+
+    incremental_writer = PdfWriter(BytesIO(data), incremental=True)
+    assert incremental_writer.pages[0].get_contents().get_data() == b"0 0 m 72 72 l S"
+
+    reader = PdfReader(BytesIO(data), strict=True)
+    with pytest.raises(
+            expected_exception=DeprecationError,
+            match=r"^The filter name /Fl is deprecated and has been removed in pypdf 7\.0\.0\. Use /FlateDecode instead\.$"  # noqa: E501
+    ):
+        reader.pages[0].get_contents().get_data()
+
+
+def test_decode_stream_data__filter_abbreviation_in_file__limits_checked_first(caplog):
+    """The filter count limit and an empty stream are handled before the abbreviations are expanded."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=72, height=72)
+    content = DecodedStreamObject()
+    content.set_data(b"0 0 m 72 72 l S")
+    page.replace_contents(content)
+    page.compress_content_streams()
+    output = BytesIO()
+    writer.write(output)
+    # Padding keeps the xref offsets valid.
+    data = output.getvalue().replace(b"/Filter /FlateDecode", b"/Filter [/A85 /Fl]  ")
+
+    reader = PdfReader(BytesIO(data))
+    with apply_configuration(stream_filters_maximum_length=1), pytest.raises(
+            expected_exception=LimitReachedError, match=r"^Maximum filter count 1 exceeded: 2$"
+    ):
+        reader.pages[0].get_contents().get_data()
+    assert caplog.messages == []
+
+    data = output.getvalue().replace(b"/Filter /FlateDecode", b"/Filter /Fl" + b" " * 9)
+    reader = PdfReader(BytesIO(data))
+    with apply_configuration(stream_filters_maximum_length=0), pytest.raises(
+            expected_exception=LimitReachedError, match=r"^Maximum filter count 0 exceeded: 1$"
+    ):
+        reader.pages[0].get_contents().get_data()
+    assert caplog.messages == []
+
+    stream = EncodedStreamObject()
+    stream[NameObject("/Filter")] = NameObject("/Fl")
+    stream._data = b""
+    stream._accept_filter_abbreviations = True
+    assert stream.get_data() == b""
+    assert caplog.messages == []
 
 
 def test_decode_stream_data__default_parms_are_dictionary_objects():
