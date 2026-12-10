@@ -916,6 +916,27 @@ def test_v4_encryption_without_crypt_filters():
     assert len(reader.pages) == 1
 
 
+def test_embedded_file_streams_use_the_eff_crypt_filter():
+    """/EFF covers embedded file streams, /StmF the remaining ones (ISO 32000-2, table 20)."""
+    # Dropping /StmF leaves it at its /Identity default, so only the attachments are encrypted.
+    stream = _read_mutated_pdf(
+        "r4-user-password.pdf",
+        [(b"/StmF /StdCF /StrF /StdCF", b"/EFF /StdCF /StrF /StdCF ")],
+    )
+    encryption = PdfReader(stream, password="asdfzxcv")._encryption
+
+    attachment = DecodedStreamObject()
+    attachment[NameObject("/Type")] = NameObject("/EmbeddedFile")
+    attachment.set_data(b"attachment plaintext")
+    content = DecodedStreamObject()
+    content.set_data(b"attachment plaintext")
+
+    assert encryption.encrypt_object(attachment, 7, 0).get_data() != b"attachment plaintext"
+    assert encryption.encrypt_object(content, 7, 0).get_data() == b"attachment plaintext"
+    encrypted_attachment = encryption.encrypt_object(attachment, 7, 0)
+    assert encryption.decrypt_object(encrypted_attachment, 7, 0).get_data() == b"attachment plaintext"
+
+
 @pytest.mark.parametrize(
     ("replacements", "message"),
     [

@@ -75,6 +75,17 @@ class CryptFilter:
         self.str_crypt = str_crypt
         self.ef_crypt = ef_crypt
 
+    def _get_stream_crypt(self, obj: StreamObject) -> CryptBase:
+        # ISO 32000-2, table 20: /EFF covers embedded file streams, /StmF the
+        # remaining ones. /EFF defaults to /StmF, thus both are usually equal.
+        # /Type is optional for an embedded file stream (ISO 32000-2, table 44).
+        # One written without it keeps using /StmF: recognising it would mean
+        # resolving every /EF reference up front, which is not available here as
+        # objects are decrypted one by one while they are being read.
+        if obj.get("/Type") == "/EmbeddedFile":
+            return self.ef_crypt
+        return self.stm_crypt
+
     def encrypt_object(self, obj: PdfObject) -> PdfObject:
         if isinstance(obj, ByteStringObject):
             data = self.str_crypt.encrypt(obj.original_bytes)
@@ -88,7 +99,7 @@ class CryptFilter:
             # ContentStream builds its bytes lazily from operations. Other streams
             # must retain their encoded bytes and filters during encryption.
             data = obj.get_data() if isinstance(obj, ContentStream) else obj._data
-            obj2.set_data(self.stm_crypt.encrypt(data))
+            obj2.set_data(self._get_stream_crypt(obj).encrypt(data))
             for key, value in obj.items():  # Don't forget the Stream dict.
                 obj2[key] = self.encrypt_object(value)
             obj = obj2
@@ -106,7 +117,7 @@ class CryptFilter:
             data = self.str_crypt.decrypt(obj.original_bytes, strict=strict)
             obj = create_string_object(data)
         elif isinstance(obj, StreamObject):
-            obj._data = self.stm_crypt.decrypt(obj._data, strict=strict)
+            obj._data = self._get_stream_crypt(obj).decrypt(obj._data, strict=strict)
             for key, value in obj.items():  # Don't forget the Stream dict.
                 obj[key] = self.decrypt_object(value, strict=strict)
         elif isinstance(obj, DictionaryObject):
