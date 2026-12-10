@@ -684,6 +684,46 @@ def test_move_without_text_after_it_keeps_a_label_with_its_value() -> None:
     assert "Foo:\tbar\nABC:\tDEF" in reader.pages[0].extract_text()
 
 
+@pytest.mark.parametrize(
+    ("content_stream", "expected"),
+    [
+        pytest.param(
+            (
+                b"BT 1 0 0 1 60 651.6 Tm /F1 30 Tf 34 TL (Line one) Tj T* ET\n"
+                b"BT 1 0 0 1 60 632.1 Tm /F1 11.5 Tf 16 TL (Line two) Tj T* ET\n"
+            ),
+            "Line one\nLine two",
+            id="heading-with-trailing-t-star",
+        ),
+        pytest.param(
+            (
+                b"BT 1 0 0 1 60 651.6 Tm /F1 30 Tf (Line one) Tj ET\n"
+                b"BT 1 0 0 1 60 632.1 Tm /F1 11.5 Tf (Line two) Tj ET\n"
+            ),
+            "Line one\nLine two",
+            id="heading-without-trailing-t-star",
+        ),
+        pytest.param(
+            (
+                b"q 1 0 0 1 60 651.6 cm BT 1 0 0 1 0 0 Tm /F1 30 Tf 34 TL (Line one) Tj T* ET Q\n"
+                b"q 1 0 0 1 60 632.1 cm BT 1 0 0 1 0 0 Tm /F1 11.5 Tf 16 TL (Line two) Tj T* ET Q\n"
+            ),
+            "Line one\nLine two",
+            id="heading-inside-cm-blocks",
+        ),
+        pytest.param(
+            b"BT /F1 12 Tf 40 700 Td (x) Tj 0 5 Td /F1 6 Tf (2) Tj ET",
+            "x2",
+            id="superscript-after-move-stays-on-same-line",
+        ),
+    ],
+)
+def test_smaller_next_line_below_larger_font_breaks_line(content_stream: bytes, expected: str) -> None:
+    """This test is a regression test for issue #4568."""
+    page = PdfReader(_page_with_helvetica(content_stream)).pages[0]
+    assert page.extract_text() == expected
+
+
 @pytest.mark.enable_socket
 def test_surname_in_capital_and_small_capitals_stays_one_word() -> None:
     """

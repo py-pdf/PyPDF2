@@ -34,7 +34,7 @@ from typing import Any, NamedTuple
 from .._codecs import encoding_dict_from_named_encoding
 from ..generic import DictionaryObject, TextStringObject
 from ..generic._font import Font, FontDescriptor
-from . import OrientationNotFoundError, crlf_space_check, get_display_str, get_text_operands, mult
+from . import OrientationNotFoundError, crlf_space_check, get_display_str, get_text_operands, mult, orient
 
 
 def _get_number_operand(operands: list[Any], index: int, default: float) -> float:
@@ -176,7 +176,10 @@ class TextExtraction:
             if operator == b"Tj" and self._pending_move is not None:
                 pending_move = self._pending_move
                 self._pending_move = None
-                self._post_process_text_operation(pending_move.str_widths, pending_move.font_state)
+                font_state = pending_move.font_state
+                if self.font_size != font_state.font_size and self._is_downward_move():
+                    font_state = self._font_state()
+                self._post_process_text_operation(pending_move.str_widths, font_state)
             str_widths = handler(operands)
 
             # Post-process operations that affect text positioning. A move only matters once
@@ -204,6 +207,14 @@ class TextExtraction:
         if -offset >= self._synthetic_space_threshold and previous and previous[-1] not in " \n":
             self.process_operation(b"Tj", [" "])
         self._actual_str_size["str_widths"] = str_widths
+
+    def _is_downward_move(self) -> bool:
+        """Return whether the current position moved downward relative to the previous text."""
+        m_prev = mult(self.tm_prev, self.cm_prev)
+        m = mult(self.tm_matrix, self.cm_matrix)
+        if orient(m) in (0, 180):
+            return (m[5] - m_prev[5]) * m[3] < 0
+        return (m[4] - m_prev[4]) * m[2] < 0
 
     def _font_state(self) -> _FontState:
         """Return the font values the line and word-gap checks use for the current text."""
