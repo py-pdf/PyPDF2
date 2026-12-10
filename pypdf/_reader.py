@@ -1322,9 +1322,8 @@ class PdfReader(PdfDocCommon):
                         break
                     raise PdfReadError(f"Trailer cannot be read: {exception!s}") from exception  # pragma: no cover
                 self._process_xref_stream(xrefstream, stream)
-                if "/Prev" in xrefstream:
-                    startxref = cast(int, xrefstream["/Prev"])
-                else:
+                startxref = self._get_trailer_offset(xrefstream, "/Prev")
+                if startxref is None:
                     break
             else:
                 startxref = self._read_xref_other_error(stream, startxref)
@@ -1358,8 +1357,9 @@ class PdfReader(PdfDocCommon):
         for key in self._XREF_STREAM_TRAILER_KEYS:
             if key in xrefstream and key not in self.trailer:
                 self.trailer[NameObject(key)] = xrefstream.raw_get(key)
-        if "/XRefStm" in xrefstream:
-            self._try_read_xref_stm(stream, cast(int, xrefstream["/XRefStm"]))
+        xref_stm = self._get_trailer_offset(xrefstream, "/XRefStm")
+        if xref_stm is not None:
+            self._try_read_xref_stm(stream, xref_stm)
 
     def _read_xref(self, stream: StreamType) -> int | None:
         self._read_standard_xref_table(stream)
@@ -1368,14 +1368,40 @@ class PdfReader(PdfDocCommon):
         stream.seek(-1, 1)
         read_non_whitespace(stream)
         stream.seek(-1, 1)
-        new_trailer = cast(dict[str, Any], read_object(stream, self))
+        new_trailer = cast(DictionaryObject, read_object(stream, self))
         for key, value in new_trailer.items():
             if key not in self.trailer:
                 self.trailer[key] = value
-        if "/XRefStm" in new_trailer:
-            self._try_read_xref_stm(stream, cast(int, new_trailer["/XRefStm"]))
-        if "/Prev" in new_trailer:
-            return cast(int, new_trailer["/Prev"])
+        xref_stm = self._get_trailer_offset(new_trailer, "/XRefStm")
+        if xref_stm is not None:
+            self._try_read_xref_stm(stream, xref_stm)
+        return self._get_trailer_offset(new_trailer, "/Prev")
+
+    def _get_trailer_offset(self, trailer: DictionaryObject, key: str) -> int | None:
+        """
+        Return the byte offset that a trailer stores in ``key``, or None.
+
+        The offset must be a direct integer. It is read without resolving
+        indirect references, as the cross-reference data is still incomplete.
+        """
+        if key not in trailer:
+            return None
+        value = trailer.raw_get(key)
+        if isinstance(value, int):
+            return value
+        # Describe a reference by its object number, as its repr changes between runs.
+        if isinstance(value, IndirectObject):
+            description = f"{value.idnum} {value.generation} R"
+        else:
+            description = repr(value)
+        if self.strict:
+            raise PdfReadError(f"{key} in the trailer is not an integer: {description}")
+        logger_warning(
+            "%(key)s in the trailer is not an integer: %(description)s, ignoring it",
+            source=__name__,
+            key=key,
+            description=description,
+        )
         return None
 
     def _read_xref_other_error(
