@@ -3568,26 +3568,6 @@ def test_get_object_from_stream__circular_reference_via_indirect_object() -> Non
     assert reader._object_stream_resolution_stack == []
 
 
-def test_get_object_from_stream__nested_object_stream(caplog: pytest.LogCaptureFixture) -> None:
-    reader = PdfReader(RESOURCE_ROOT / "crazyones.pdf", strict=True)
-    reader.xref_objStm = {1: (2, 0), 2: (3, 0)}
-    with pytest.raises(
-        expected_exception=PdfReadError,
-        match=r"^Object stream 2 referenced by object 1 cannot be stored in another object stream\.$",
-    ):
-        reader._get_object_from_stream(IndirectObject(1, 0, reader))
-    assert reader._object_stream_resolution_stack == []
-
-    reader.strict = False
-    result = reader._get_object_from_stream(IndirectObject(1, 0, reader))
-    assert isinstance(result, NullObject)
-    assert (
-        "Object stream 2 referenced by object 1 cannot be stored in another object stream; ignoring it."
-        in caplog.messages
-    )
-    assert reader._object_stream_resolution_stack == []
-
-
 @pytest.mark.enable_socket
 def test_get_object_from_stream__nested_object_stream_file(caplog: pytest.LogCaptureFixture) -> None:
     url = (
