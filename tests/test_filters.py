@@ -1252,6 +1252,29 @@ def test_decode_stream_data__filter_abbreviation_in_file__limits_checked_first(c
     assert caplog.messages == []
 
 
+def test_decode_stream_data__filter_abbreviation_in_file__array_and_indirect(caplog):
+    """Abbreviations in a filter array and behind an indirect /Filter are mapped as well."""
+    data = b"0 0 m 72 72 l S"
+
+    stream = EncodedStreamObject()
+    stream[NameObject("/Filter")] = ArrayObject([NameObject("/A85"), NameObject("/FlateDecode")])
+    stream._data = base64.a85encode(zlib.compress(data), adobe=True)
+    stream._accept_filter_abbreviations = True
+    assert stream.get_data() == data
+    assert caplog.messages == ["Filter abbreviation /A85 is only allowed for inline images, using /ASCII85Decode."]
+    assert stream["/Filter"] == ["/A85", "/FlateDecode"]
+    caplog.clear()
+
+    writer = PdfWriter()
+    stream = EncodedStreamObject()
+    stream[NameObject("/Filter")] = writer._add_object(NameObject("/Fl"))
+    stream._data = zlib.compress(data)
+    stream._accept_filter_abbreviations = True
+    assert stream.get_data() == data
+    assert caplog.messages == ["Filter abbreviation /Fl is only allowed for inline images, using /FlateDecode."]
+    assert isinstance(stream.raw_get("/Filter"), IndirectObject)
+
+
 def test_decode_stream_data__default_parms_are_dictionary_objects():
     """A stream without /DecodeParms hands the decoders a DictionaryObject."""
     stream = DecodedStreamObject()
