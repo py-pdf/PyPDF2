@@ -499,13 +499,15 @@ class BrotliDecode:
 
         Args:
           data: text to decode.
-          decode_parms: this filter does not use parameters.
+          decode_parms: a dictionary of parameter values, including the
+            optional /Predictor transform.
 
         Returns:
           decoded data.
 
         Raises:
           DependencyError: If the ``brotli`` package is not installed.
+          PdfReadError: An unsupported /Predictor value has been found.
 
         """
         BrotliDecode._check_brotli_available()
@@ -530,7 +532,9 @@ class BrotliDecode:
             remaining -= len(part)
             if remaining < 0:
                 raise LimitReachedError("Limit reached while decompressing.")
-        return bytes(output)
+        str_data = bytes(output)
+
+        return Predictor(decode_parms).decode(str_data)
 
     @staticmethod
     def encode(data: bytes, **kwargs: Any) -> bytes:
@@ -898,7 +902,7 @@ def decode_stream_data(stream: StreamObject) -> bytes:
         elif filter_name == FilterTypes.JPX_DECODE:
             data = JPXDecode.decode(data)
         elif filter_name == FilterTypes.BROTLI_DECODE:
-            data = BrotliDecode.decode(data)
+            data = BrotliDecode.decode(data, params)
         elif filter_name == FilterTypes.JBIG2_DECODE:
             data = JBIG2Decode.decode(data, params)
         elif filter_name == "/Crypt":
