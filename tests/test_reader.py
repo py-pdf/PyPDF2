@@ -4214,3 +4214,50 @@ def test_reader_does_not_copy_the_stream() -> None:
     # Without copying, retained memory is a few KB; a getbuffer() copy retains >= len(data),
     # so len(data) // 2 cleanly separates normal overhead from a copied stream.
     assert after - before < len(data) // 2
+
+
+def _build_xref_table_pdf(entries: list[bytes], first: int = 0) -> bytes:
+    """Build a one-page PDF whose xref table lists the given 20-byte entries."""
+    body = (
+        b"%PDF-1.7\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n"
+    )
+    return (
+        body
+        + b"xref\n%d %d\n" % (first, len(entries))
+        + b"".join(entries)
+        + b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % len(body)
+    )
+
+
+def _xref_entries(overrides: dict[int, bytes] | None = None) -> list[bytes]:
+    entries = {0: b"0000000000 65535 f \n"}
+    for number, offset in {1: 9, 2: 56, 3: 114}.items():
+        entries[number] = b"%010d 00000 n \n" % offset
+    entries.update(overrides or {})
+    return [entries[number] for number in sorted(entries)]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_read_standard_xref_table__negative_offset(strict, caplog):
+    """A negative offset in an xref entry must not leak a ValueError from a negative seek."""
+    entries = _xref_entries({2: b"-000003773 00000 n \n"})
+    assert all(len(entry) == 20 for entry in entries)
+    data = _build_xref_table_pdf(entries)
+
+    reader = PdfReader(BytesIO(data), strict=strict)
+    assert len(reader.pages) == 1
+    assert "entry 2 in Xref table invalid but object found" in caplog.text
+
+
+def test_read_xref_table__rebuilt_while_fixing_the_xref_index(caplog):
+    """Rebuilding the xref table while correcting a non-zero start index must stop the correction."""
+    entries = _xref_entries({1: b"0000000003 00000 n \n", 3: b"0000000114 00007 n \n"})
+    assert all(len(entry) == 20 for entry in entries)
+    data = _build_xref_table_pdf(entries, first=3)
+
+    reader = PdfReader(BytesIO(data))
+    assert len(reader.pages) == 1
+    assert "parsing for Object Streams" in caplog.text
