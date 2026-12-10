@@ -125,7 +125,7 @@ def crlf_space_check(  # noqa: PLR0913, PLR0917
     spacewidth: float,
     str_height: float,
     line_span: tuple[int, float, float] | None,
-    current_font_size: float | None = None,
+    text_font_size: float | None = None,
 ) -> tuple[str, str, list[float], list[float], tuple[int, float, float] | None]:
     cm_prev = cmtm_prev[0]
     tm_prev = cmtm_prev[1]
@@ -171,13 +171,13 @@ def crlf_space_check(  # noqa: PLR0913, PLR0917
     # The last character of output + text, without copying both strings.
     last = (text or output)[-1:]
     threshold = 0.8 * min(str_height * scale_prev_y, font_size * scale_y)
-    # A font change after the move must not hide a real line break. The move font
-    # keeps a superscript's small rise on the line; when the text font is smaller
-    # and the drop is larger than that font, it is a new line (#4568).
+    # `font_size` is captured at the move; `text_font_size` is active at `Tj`.
+    # The move font keeps a superscript's small rise on the line, while a smaller
+    # text font must still detect a drop larger than that font (#4568).
     if distance > threshold or (
-        current_font_size is not None
-        and 0 < current_font_size < font_size
-        and distance > current_font_size * scale_y
+        text_font_size is not None
+        and 0 < text_font_size < font_size
+        and distance > text_font_size * scale_y
     ):
         if last not in ("", "\n"):
             output += text + "\n"

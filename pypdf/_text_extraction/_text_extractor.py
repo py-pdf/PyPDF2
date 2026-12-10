@@ -218,7 +218,7 @@ class TextExtraction:
         self,
         str_widths: float,
         font_state: _FontState | None = None,
-        current_font_size: float | None = None,
+        text_font_size: float | None = None,
     ) -> None:
         """Handle common post-processing for text positioning operations."""
         text_was_empty = self.text == ""
@@ -239,7 +239,7 @@ class TextExtraction:
                 self.compute_str_widths(font_state.space_width),
                 font_state.str_height,
                 self._line_span,
-                current_font_size,
+                text_font_size,
             )
             if text_was_empty or self.text == "":
                 self.memo_cm = self.cm_matrix.copy()
