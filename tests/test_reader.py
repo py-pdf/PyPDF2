@@ -4266,3 +4266,25 @@ def test_read_xref_table__rebuilt_while_fixing_the_xref_index(caplog):
     reader = PdfReader(BytesIO(data))
     assert len(reader.pages) == 1
     assert "parsing for Object Streams" in caplog.text
+
+
+def test_read_standard_xref_table__entry_pointing_to_no_object(caplog):
+    """An xref entry that points to the wrong place is dropped, and the object is found again."""
+    entries = _xref_entries({2: b"0000000003 00000 n \n"})
+    assert all(len(entry) == 20 for entry in entries)
+    data = _build_xref_table_pdf(entries)
+
+    reader = PdfReader(BytesIO(data))
+    assert "Ignoring wrong pointing object 2 0 (offset 3)" in caplog.text
+    assert 2 not in reader.xref[0]
+    assert len(reader.pages) == 1
+
+def test_get_object__found_by_recovery_with_unknown_generation(caplog):
+    """An object missing from the xref table is found by scanning, even for a generation the table lacks."""
+    data = _build_xref_table_pdf(_xref_entries({})) + b"4 5 obj\n(hello)\nendobj\n"
+
+    reader = PdfReader(BytesIO(data))
+    assert 5 not in reader.xref
+    assert reader.get_object(IndirectObject(4, 5, reader)) == "hello"
+    assert "Object 4 5 found" in caplog.text
+    assert reader.xref[5][4] == data.index(b"4 5 obj")
