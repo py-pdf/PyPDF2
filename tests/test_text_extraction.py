@@ -15,7 +15,7 @@ from unittest import mock
 import pytest
 
 from pypdf import PdfReader, PdfWriter, apply_configuration, mult
-from pypdf._page import PageObject
+from pypdf._page import PageObject, _create_fonts, _get_font_resources, _get_page_resources
 from pypdf._text_extraction import get_display_str, get_text_operands, set_custom_rtl
 from pypdf._text_extraction._layout_mode._fixed_width_page import (
     BTGroup,
@@ -24,7 +24,7 @@ from pypdf._text_extraction._layout_mode._fixed_width_page import (
     text_show_operations,
 )
 from pypdf._text_extraction._layout_mode._text_state_manager import TextStateManager
-from pypdf.errors import PdfReadError
+from pypdf.errors import LimitReachedError, PdfReadError
 from pypdf.generic import (
     ArrayObject,
     ContentStream,
@@ -899,6 +899,22 @@ def test_rotated_layout_mode(caplog):
 
 
 @pytest.mark.enable_socket
+@pytest.mark.parametrize("extraction_mode", ["plain", "layout"])
+def test_extract_text__font_with_malformed_font_descriptor(extraction_mode):
+    """
+    Both modes extract a page that uses a font whose /FontDescriptor is a name.
+
+    ISO 32000-2, 9.8.1: a font descriptor is a dictionary. Here one font of
+    the page refers to a name object instead.
+    """
+    url = "https://github.com/user-attachments/files/17162634/7f40cb209fb97d1782bffcefc5e7be40.pdf"
+    name = "iss2877.pdf"
+    reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
+
+    assert "Exelon Highlights" in reader.pages[9].extract_text(extraction_mode=extraction_mode)
+
+
+@pytest.mark.enable_socket
 @pytest.mark.filterwarnings("ignore::pypdf.errors.PdfReadWarning")
 def test_extract_text__none_objects():
     url = "https://github.com/user-attachments/files/18381726/tika-957721.pdf"
@@ -1144,39 +1160,86 @@ def test_extract_text__utf16_cmap_string_with_incomplete_codes(
     assert page.extract_text(extraction_mode=extraction_mode) == expected
 
 
-@pytest.mark.timeout(5)
-def test_page_object__layout_mode_fonts__cyclic(caplog) -> None:
-    writer = PdfWriter()
-
-    font = DictionaryObject({
-        NameObject("/Type"): NameObject("/Font"),
-        NameObject("/Subtype"): NameObject("/Type1"),
-        NameObject("/BaseFont"): NameObject("/Helvetica"),
-    })
-    fonts = {"/F1": Font.from_font_resource(font)}
-    page = writer.add_blank_page(width=10, height=10)
-    dictionary2 = DictionaryObject(DictionaryObject({
-        NameObject("/Resources"): DictionaryObject({
-            NameObject("/Font"): DictionaryObject({
-                NameObject("/F1"): font
-            })
+def _create_page_with_inherited_font(page_font: str | None, parent_font: str | None) -> PageObject:
+    """Build a page whose own /Resources and whose parent's /Resources both may name a font /F1."""
+    def create_font_resources(base_font: str) -> DictionaryObject:
+        font = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject(base_font),
         })
-    }))
-    reference2 = writer._add_object(dictionary2)
-    dictionary3 = DictionaryObject({NameObject("/Parent"): reference2})
-    reference3 = writer._add_object(dictionary3)
-    page[NameObject("/Parent")] = reference3
-    dictionary2[NameObject("/Parent")] = page.indirect_reference
-    page.pdf = writer
+        return DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
 
-    assert page._layout_mode_fonts() == fonts
-    assert caplog.messages == ["Detected cycle in /Parent hierarchy when retrieving fonts."]
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=300, height=100)
+    del page["/Resources"]
+    if page_font is not None:
+        page[NameObject("/Resources")] = create_font_resources(page_font)
+    if parent_font is not None:
+        page["/Parent"].get_object()[NameObject("/Resources")] = create_font_resources(parent_font)
+    content = DecodedStreamObject()
+    content.set_data(
+        b"BT /F1 10 Tf 1 0 0 1 10 50 Tm (iiii) Tj ET "
+        b"BT /F1 10 Tf 1 0 0 1 80 50 Tm (end) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(content)
+
+    buffer = BytesIO()
+    writer.write(buffer)
+    return PdfReader(buffer).pages[0]
+
+
+@pytest.mark.parametrize(
+    ("page_font", "parent_font", "expected"),
+    [
+        pytest.param("/Courier", "/Helvetica", "iiii" + " " * 10 + "end", id="page-resources-replace-parent"),
+        pytest.param(None, "/Helvetica", "iiii" + " " * 19 + "end", id="resources-inherited-from-parent"),
+    ],
+)
+def test_extract_text__layout_mode_inherited_resources(page_font, parent_font, expected) -> None:
+    """
+    Layout mode measures text with the fonts of the /Resources that apply to the page.
+
+    ISO 32000-2, 7.7.3.4: a page inherits /Resources from its nearest
+    ancestor only if it has none of its own, and inherited values are not
+    merged. "iiii" is 24 points wide in Courier and 8.88 in Helvetica, so the
+    gap to "end" shows which font was measured. A page that names /F1
+    Courier is measured with Courier even if its parent names /F1 Helvetica.
+    """
+    page = _create_page_with_inherited_font(page_font, parent_font)
+
+    assert page.extract_text(extraction_mode="layout") == expected
+    assert page.extract_text() == "iiii end"
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize("extraction_mode", ["plain", "layout"])
+def test_extract_text__parent_cycle_without_resources(extraction_mode) -> None:
+    """
+    A /Parent cycle above a page without /Resources stops both extraction modes alike.
+
+    ISO 32000-2, 7.7.3.4: the /Resources of such a page are searched for
+    along its /Parent chain, which here never ends.
+    """
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=10, height=10)
+    del page["/Resources"]
+    grandparent = DictionaryObject()
+    parent = DictionaryObject({NameObject("/Parent"): writer._add_object(grandparent)})
+    page[NameObject("/Parent")] = writer._add_object(parent)
+    grandparent[NameObject("/Parent")] = page.indirect_reference
+
+    with pytest.raises(
+        LimitReachedError,
+        match=r"^Detected cycle in /Parent hierarchy when retrieving value for key '/Resources'\.$",
+    ):
+        page.extract_text(extraction_mode=extraction_mode)
 
 
 @pytest.mark.parametrize(
     ("key", "value", "expected_font_names", "expected_messages"),
     [
-        ("/Resources", NullObject(), [], ["Page resources are not a dictionary: NullObject"]),
+        ("/Resources", NullObject(), [], []),
         ("/Resources", NumberObject(1), [], ["Page resources are not a dictionary: 1"]),
         ("/Parent", NullObject(), ["/F1", "/F2", "/F3"], []),
         ("/Parent", NumberObject(1), ["/F1", "/F2", "/F3"], []),
@@ -1188,18 +1251,20 @@ def test_page_object__layout_mode_fonts__cyclic(caplog) -> None:
         "parent-not-a-dictionary",
     ],
 )
-def test_page_object__layout_mode_fonts__malformed_hierarchy(
+def test_create_fonts__malformed_hierarchy(
     key, value, expected_font_names, expected_messages, caplog
 ) -> None:
     writer = PdfWriter(clone_from=RESOURCE_ROOT / "crazyones.pdf")
     page = writer.pages[0]
     page[NameObject(key)] = value
 
-    assert list(page._layout_mode_fonts()) == expected_font_names
+    fonts = _create_fonts(_get_font_resources(_get_page_resources(page)))
+
+    assert list(fonts) == expected_font_names
     assert caplog.messages == expected_messages
 
 
-def test_page_object__layout_mode_fonts__malformed_font_resource() -> None:
+def test_create_fonts__malformed_font_resource() -> None:
     writer = PdfWriter(clone_from=RESOURCE_ROOT / "crazyones.pdf")
     page = writer.pages[0]
     page[NameObject("/Resources")] = DictionaryObject({
@@ -1215,7 +1280,7 @@ def test_page_object__layout_mode_fonts__malformed_font_resource() -> None:
         })
     })
 
-    fonts = page._layout_mode_fonts()
+    fonts = _create_fonts(_get_font_resources(_get_page_resources(page)))
     # The non-dictionary entry is skipped; the one with a missing name falls
     # back to "Unknown" so extraction keeps going rather than aborting.
     assert list(fonts) == ["/F1"]
@@ -1863,7 +1928,7 @@ def test_simple_font_character_widths_with_differences_encoding() -> None:
 
     page = PdfReader(BytesIO(build())).pages[0]
     ops = iter(ContentStream(page["/Contents"].get_object(), page.pdf, "bytes").operations)
-    groups = text_show_operations(ops, page._layout_mode_fonts())
+    groups = text_show_operations(ops, _create_fonts(_get_font_resources(_get_page_resources(page))))
     advance = sum(g["displaced_tx"] - g["tx"] for g in groups)
     assert f"{advance:.1f}" == "25.2"
 
