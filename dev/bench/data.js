@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796833913685,
+  "lastUpdate": 1796904118166,
   "repoUrl": "https://github.com/py-pdf/pypdf",
   "entries": {
     "CPython Benchmark": [
@@ -136229,6 +136229,72 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00202576170589531",
             "extra": "mean: 420.0514605999956 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "149895554+Giriprasada@users.noreply.github.com",
+            "name": "GIRI PRASAD A",
+            "username": "Giriprasada"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0ccd760ca8c547a8ca745936a6da4f99fea0aaf9",
+          "message": "ROB: Handle missing PageLabels /Nums without KeyError (#4585)\n\n* ROB: Handle missing PageLabels /Nums without KeyError\n\nResolve present /Nums via get_object before the array check so indirect arrays still work and missing keys warn and fall back. Log the malformed /Nums warning once per leaf in _get_labels_from_kids rather than once per page.\n\n* Avoid handling leaf_indexes[0] twice in _get_labels_from_kids",
+          "timestamp": "2026-12-10T12:59:44+01:00",
+          "tree_id": "b8274df02b275ddcddd8e2ebbbb710e8708b07b1",
+          "url": "https://github.com/py-pdf/pypdf/commit/0ccd760ca8c547a8ca745936a6da4f99fea0aaf9"
+        },
+        "date": 1796904099635,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/bench.py::test_page_operations",
+            "value": 10.095086789009155,
+            "unit": "iter/sec",
+            "range": "stddev: 0.013548631685359318",
+            "extra": "mean: 99.05808844444329 msec\nrounds: 9"
+          },
+          {
+            "name": "tests/bench.py::test_merge",
+            "value": 28.01146789028602,
+            "unit": "iter/sec",
+            "range": "stddev: 0.003413328515413651",
+            "extra": "mean: 35.69966429166627 msec\nrounds: 24"
+          },
+          {
+            "name": "tests/bench.py::test_text_extraction",
+            "value": 0.43258156077740373,
+            "unit": "iter/sec",
+            "range": "stddev: 0.018552033191868718",
+            "extra": "mean: 2.3117027878000016 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_read_string_from_stream_performance",
+            "value": 23.073862595286336,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012670034582602755",
+            "extra": "mean: 43.33908100000067 msec\nrounds: 19"
+          },
+          {
+            "name": "tests/bench.py::test_image_new_property_performance",
+            "value": 0.17601347167009251,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02492460929386685",
+            "extra": "mean: 5.681383308400001 sec\nrounds: 5"
+          },
+          {
+            "name": "tests/bench.py::test_large_compressed_image_performance",
+            "value": 1.7048169733830982,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0020725087580237187",
+            "extra": "mean: 586.5732307999991 msec\nrounds: 5"
           }
         ]
       }
