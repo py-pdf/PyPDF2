@@ -1368,7 +1368,12 @@ class PdfReader(PdfDocCommon):
         stream.seek(-1, 1)
         read_non_whitespace(stream)
         stream.seek(-1, 1)
-        new_trailer = cast(dict[str, Any], read_object(stream, self))
+        new_trailer = read_object(stream, self)
+        if not isinstance(new_trailer, DictionaryObject):
+            raise PdfReadError(
+                "Expected a dictionary object in the trailer, got "
+                f"{new_trailer.__class__.__name__}"
+            )
         for key, value in new_trailer.items():
             if key not in self.trailer:
                 self.trailer[key] = value

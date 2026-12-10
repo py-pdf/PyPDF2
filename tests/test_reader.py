@@ -459,6 +459,33 @@ def test_startxref_same_line_garbage_raises_pdfreaderror(value):
 
 
 @pytest.mark.parametrize(
+    ("trailer_value", "object_type"),
+    [
+        (b"0", "NumberObject"),
+        (b"[1 2 3]", "ArrayObject"),
+    ],
+    ids=["number", "array"],
+)
+def test_non_dictionary_trailer_raises_pdfreaderror(trailer_value, object_type):
+    """A trailer that is not a dictionary must raise PdfReadError, not AttributeError."""
+    xref_offset = len(b"%PDF-1.4\n")
+    data = (
+        b"%PDF-1.4\n"
+        b"xref\n"
+        b"0 1\n"
+        b"0000000000 65535 f \n"
+        b"trailer\n" + trailer_value + b"\n"
+        b"startxref\n" + str(xref_offset).encode() + b"\n"
+        b"%%EOF\n"
+    )
+    with pytest.raises(
+        PdfReadError,
+        match=f"^Expected a dictionary object in the trailer, got {object_type}$",
+    ):
+        PdfReader(BytesIO(data))
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [(b"123", 123), (b"+123", 123), (b"-123", -123), (b"0", 0), (b"1_234", 1234)],
 )
