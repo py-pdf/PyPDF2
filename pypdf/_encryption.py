@@ -64,6 +64,20 @@ from .generic import (
 )
 
 
+def _is_signature_contents(dictionary: DictionaryObject, key: str) -> bool:
+    """
+    Check whether the entry is the /Contents of a signature dictionary.
+
+    This string holds the signature value and is never encrypted (ISO 32000-2, section 7.6.2).
+    /Type is optional for a signature dictionary (ISO 32000-2, table 255), so fall back to
+    /ByteRange, which only signature dictionaries carry.
+    """
+    return key == "/Contents" and (
+        dictionary.get("/Type") in ("/Sig", "/DocTimeStamp")
+        or (dictionary.get("/Type") is None and "/ByteRange" in dictionary)
+    )
+
+
 class CryptFilter:
     def __init__(
         self,
@@ -95,7 +109,7 @@ class CryptFilter:
         elif isinstance(obj, DictionaryObject):
             obj2 = DictionaryObject()  # type: ignore[assignment]
             for key, value in obj.items():
-                obj2[key] = self.encrypt_object(value)
+                obj2[key] = value if _is_signature_contents(obj, key) else self.encrypt_object(value)
             obj = obj2
         elif isinstance(obj, ArrayObject):
             obj = ArrayObject(self.encrypt_object(x) for x in obj)
@@ -111,6 +125,8 @@ class CryptFilter:
                 obj[key] = self.decrypt_object(value, strict=strict)
         elif isinstance(obj, DictionaryObject):
             for key, value in obj.items():
+                if _is_signature_contents(obj, key):
+                    continue
                 obj[key] = self.decrypt_object(value, strict=strict)
         elif isinstance(obj, ArrayObject):
             for i in range(len(obj)):
