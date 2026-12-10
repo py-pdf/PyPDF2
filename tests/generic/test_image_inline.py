@@ -11,6 +11,7 @@ import pytest
 from pypdf import PdfReader
 from pypdf._utils import StreamType
 from pypdf.errors import LimitReachedError, PdfReadError
+from pypdf.filters import RunLengthDecode
 from pypdf.generic._data_structures import ContentStream
 from pypdf.generic._image_inline import (
     BUFFER_SIZE,
@@ -197,6 +198,31 @@ def test_extract_inline_dct__multiple_eod() -> None:
         for image in page.images:
             assert image.image is not None
             _ = image.image.load()
+
+
+def test_extract_inline__run_length_decode__data_byte_128() -> None:
+    """A byte value of 128 inside a run is image data, not the EOD (#4419)."""
+    # A literal run holding a single 128 byte, then enough runs to move the EOD
+    # behind the first buffer, then the EOD itself.
+    image_data = b"\x00\x80" + b"\xff\x41" * (BUFFER_SIZE // 2) + b"\x80"
+    stream = BytesIO(image_data + b"\nEI Q")
+
+    assert extract_inline__run_length_decode(stream) == image_data
+    assert stream.tell() == len(image_data) + 1
+    assert stream.read() == b"EI Q"
+
+
+@pytest.mark.enable_socket
+def test_read_inline_image__run_length_data_byte_128() -> None:
+    """The EOD behind a 128 data byte is found in a file holding a single 800x100 1-bit image."""
+    url = "https://github.com/user-attachments/files/34771285/inline-rl-0x80.pdf"
+    name = "issue4419.pdf"
+    reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
+
+    content_stream = ContentStream(reader.pages[0].get_contents(), reader)
+    images = [operands for operands, operator in content_stream.operations if operator == b"INLINE IMAGE"]
+    assert len(images) == 1
+    assert len(RunLengthDecode.decode(images[0]["data"])) == 800 * 100 // 8
 
 
 @pytest.mark.timeout(5)
