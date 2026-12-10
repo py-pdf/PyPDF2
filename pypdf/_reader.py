@@ -1226,7 +1226,7 @@ class PdfReader(PdfDocCommon):
                             source=__name__,
                             num=num,
                         )
-                        generation, offset = recovery_cache[num]
+                        offset, generation = recovery_cache[num]
                         entry_type_b = b"n"
 
                 if generation not in self.xref:

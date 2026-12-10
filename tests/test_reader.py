@@ -4248,8 +4248,13 @@ def test_read_standard_xref_table__negative_offset(strict, caplog):
     data = _build_xref_table_pdf(entries)
 
     reader = PdfReader(BytesIO(data), strict=strict)
+    assert reader.xref[0][2] == data.index(b"2 0 obj")
+    assert 2 not in {number for generation, table in reader.xref.items() if generation != 0 for number in table}
     assert len(reader.pages) == 1
     assert "entry 2 in Xref table invalid but object found" in caplog.text
+
+    writer = PdfWriter(BytesIO(data), incremental=True)
+    assert len(writer.pages) == 1
 
 
 def test_read_xref_table__rebuilt_while_fixing_the_xref_index(caplog):
