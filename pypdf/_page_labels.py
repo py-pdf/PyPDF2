@@ -204,7 +204,9 @@ def get_label_from_nums(dictionary_object: DictionaryObject, index: int) -> str:
     # The keys shall be sorted in numerical order,
     # analogously to the arrangement of keys in a name tree
     # as described in 7.9.6, "Name Trees."
-    nums = dictionary_object["/Nums"]
+    nums = dictionary_object.get("/Nums")
+    if nums is not None:
+        nums = nums.get_object()
     if not isinstance(nums, ArrayObject):
         logger_warning(
             "Page label numbers are not an array: %(nums)s",
@@ -541,7 +543,9 @@ def _get_labels_from_kids(number_tree: DictionaryObject, page_count: int) -> lis
                 nodes.append(_TreeNode(kid, indexes, node.level + 1))
                 continue
             # Leaves sharing a /Nums array are read together.
-            nums = kid["/Nums"]
+            nums = kid.get("/Nums")
+            if nums is not None:
+                nums = nums.get_object()
             if isinstance(nums, ArrayObject):
                 leaves.setdefault(id(nums), _LeafPages(nums, kid, [])).indexes.extend(indexes)
             else:
@@ -550,11 +554,13 @@ def _get_labels_from_kids(number_tree: DictionaryObject, page_count: int) -> lis
     labels = [""] * page_count
     for leaf_nums, leaf, leaf_indexes in leaves.values():
         leaf_indexes.sort()
-        leaf_labels = (
-            _get_labels_for_page_indexes(leaf_nums, leaf_indexes)
-            if leaf_nums is not None
-            else [get_label_from_nums(leaf, index) for index in leaf_indexes]
-        )
+        if leaf_nums is not None:
+            leaf_labels = _get_labels_for_page_indexes(leaf_nums, leaf_indexes)
+        else:
+            leaf_labels = [
+                get_label_from_nums(leaf, leaf_indexes[0]),
+                *(str(index + 1) for index in leaf_indexes[1:]),
+            ]
         for index, label in zip(leaf_indexes, leaf_labels, strict=True):
             labels[index] = label
     for index in sorted(unmatched):
