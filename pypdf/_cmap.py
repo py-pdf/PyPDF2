@@ -337,7 +337,10 @@ def _parse_embedded_cmap(stream: StreamObject) -> dict[str, dict[Any, Any]]:
         * "codespacerange": Maps the lower bound of each declared range to its
           upper bound. Both bounds are bytes of the same length.
         * "mappings": Maps character codes to their destinations, as built by
-          parse_bfchar and parse_bfrange.
+          parse_bfchar and parse_bfrange. The keys are the raw source code
+          bytes, so codes of different lengths stay distinct and the caller can
+          decide how to interpret them. A /ToUnicode CMap keeps its string keys
+          instead, because it is consumed per character.
     """
     codespace_ranges: dict[Any, Any] = {}
     map_dict: dict[Any, Any] = {}
@@ -391,6 +394,7 @@ def _parse_embedded_cmap(stream: StreamObject) -> dict[str, dict[Any, Any]]:
                 multiline_rg,
                 map_dict,
                 int_entry,
+                key_as_bytes=True,
             )
 
     map_dict.pop(-1, None)  # Don't pass the -1 key, we only used it to temporarily store encoding length
@@ -405,6 +409,8 @@ def process_cm_line(
     multiline_rg: tuple[int, int] | None,
     map_dict: dict[Any, Any],
     int_entry: list[int],
+    *,
+    key_as_bytes: bool = False,
 ) -> tuple[bool, bool, tuple[int, int] | None]:
     if line == b"" or line[0] == 37:  # 37 = %
         return process_rg, process_char, multiline_rg
@@ -419,12 +425,14 @@ def process_cm_line(
         process_char = False
     elif process_rg:
         try:
-            multiline_rg = parse_bfrange(line, map_dict, int_entry, multiline_rg)
+            multiline_rg = parse_bfrange(
+                line, map_dict, int_entry, multiline_rg, key_as_bytes=key_as_bytes
+            )
         except (ValueError, IndexError) as error:
             logger_warning("Skipping broken line %(line)r: %(error)s", source=__name__, line=line, error=error)
     elif process_char:
         try:
-            parse_bfchar(line, map_dict, int_entry)
+            parse_bfchar(line, map_dict, int_entry, key_as_bytes=key_as_bytes)
         except ValueError as error:
             logger_warning("Skipping broken line %(line)r: %(error)s", source=__name__, line=line, error=error)
     return process_rg, process_char, multiline_rg
@@ -470,12 +478,17 @@ def _check_token_length(token: bytes, limit: int) -> None:
         )
 
 
-def __parse_bfrange__decode(map_dict: dict[Any, Any], code: int) -> str:
+def __parse_bfrange__decode(map_dict: dict[Any, Any], code: int, *, key_as_bytes: bool = False) -> Any:
     # `map_dict[-1]` is the number of bytes each source code occupies. Building
     # the bytes directly with `int.to_bytes` avoids the hex round-trip of
     # `unhexlify(b"%%0%dX" % (map_dict[-1] * 2) % code)` (format to hex, parse
     # the hex back to bytes), which is measurably cheaper for large maps.
-    return code.to_bytes(map_dict[-1], "big").decode(
+    source = code.to_bytes(map_dict[-1], "big")
+    if key_as_bytes:
+        # Keep the length of the source code. An embedded CMap may declare
+        # codes of different lengths, and <41> must not overwrite <0041>.
+        return source
+    return source.decode(
         "charmap" if map_dict[-1] == 1 else "utf-16-be",
         "surrogatepass",
     )
@@ -486,6 +499,8 @@ def parse_bfrange(
     map_dict: dict[Any, Any],
     int_entry: list[int],
     multiline_rg: tuple[int, int] | None,
+    *,
+    key_as_bytes: bool = False,
 ) -> tuple[int, int] | None:
     entry_count = len(int_entry)
     _check_mapping_size(entry_count)
@@ -509,7 +524,7 @@ def parse_bfrange(
             entry_count += 1
             _check_mapping_size(entry_count)
             map_dict[
-                __parse_bfrange__decode(map_dict=map_dict, code=a)
+                __parse_bfrange__decode(map_dict=map_dict, code=a, key_as_bytes=key_as_bytes)
             ] = decode_utf16(unhexlify(sq))
             int_entry.append(a)
             a += 1
@@ -533,7 +548,7 @@ def parse_bfrange(
                 entry_count += 1
                 _check_mapping_size(entry_count)
                 map_dict[
-                    __parse_bfrange__decode(map_dict=map_dict, code=a)
+                    __parse_bfrange__decode(map_dict=map_dict, code=a, key_as_bytes=key_as_bytes)
                 ] = decode_utf16(unhexlify(sq))
                 int_entry.append(a)
                 a += 1
@@ -548,7 +563,7 @@ def parse_bfrange(
                 destination = unhexlify(fmt2 % c)
                 _check_token_length(destination, limit=MAX_CMAP_CODE_BYTES_LIMIT)
                 map_dict[
-                    __parse_bfrange__decode(map_dict=map_dict, code=a)
+                    __parse_bfrange__decode(map_dict=map_dict, code=a, key_as_bytes=key_as_bytes)
                 ] = decode_utf16(destination)
                 int_entry.append(a)
                 a += 1
@@ -560,7 +575,13 @@ def parse_bfrange(
 _NON_SPACE_RUN = re.compile(rb"[^ ]+")
 
 
-def parse_bfchar(line: bytes, map_dict: dict[Any, Any], int_entry: list[int]) -> None:
+def parse_bfchar(
+    line: bytes,
+    map_dict: dict[Any, Any],
+    int_entry: list[int],
+    *,
+    key_as_bytes: bool = False,
+) -> None:
     # Estimate the number of mappings using the number of separators.
     # Only count tokens exactly when the estimate indicates that the mapping
     # size limit might be exceeded. This avoids regex scanning for normal CMaps.
@@ -599,11 +620,15 @@ def parse_bfchar(line: bytes, map_dict: dict[Any, Any], int_entry: list[int]) ->
                     exception=exception,
                     destination=destination,
                 )
-        map_dict[
-            unhexlify(source).decode(
-                "charmap" if map_dict[-1] == 1 else "utf-16-be", "surrogatepass"
-            )
-        ] = map_to
+        if key_as_bytes:
+            # Keep the length of the source code; see __parse_bfrange__decode.
+            map_dict[unhexlify(source)] = map_to
+        else:
+            map_dict[
+                unhexlify(source).decode(
+                    "charmap" if map_dict[-1] == 1 else "utf-16-be", "surrogatepass"
+                )
+            ] = map_to
         int_entry.append(int(source, 16))
 
 

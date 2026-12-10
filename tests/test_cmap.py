@@ -1307,8 +1307,32 @@ def test_parse_embedded_cmap__bfchar() -> None:
 
     assert _parse_embedded_cmap(stream) == {
         "codespacerange": {b"\x00\x00": b"\xff\xff"},
-        "mappings": {"\x01": "A", "\x02": "B"},
+        "mappings": {b"\x01": "A", b"\x02": "B"},
     }
+
+
+def test_parse_embedded_cmap__keeps_codes_of_different_lengths() -> None:
+    """
+    Source codes of different lengths stay distinct in the mappings.
+
+    An embedded CMap may declare a one-byte and a two-byte codespace, and then
+    map <41> and <0041> to different destinations. Decoding the source codes to
+    str would collide on "A" and silently keep only one of them, so the keys
+    keep the raw bytes.
+    """
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"2 begincodespacerange\n"
+        b"<00> <FF>\n"
+        b"<0000> <FFFF>\n"
+        b"endcodespacerange\n"
+        b"2 beginbfchar\n"
+        b"<41> <0041>\n"
+        b"<0041> <0042>\n"
+        b"endbfchar"
+    )
+
+    assert _parse_embedded_cmap(stream)["mappings"] == {b"A": "A", b"\x00A": "B"}
 
 
 def test_parse_embedded_cmap__bfrange() -> None:
@@ -1323,10 +1347,10 @@ def test_parse_embedded_cmap__bfrange() -> None:
     stream.set_data(b"2 beginbfrange\n<0000> <0001> [<0041> <0042>]\n<0010> <0011> <0061>\nendbfrange")
 
     assert _parse_embedded_cmap(stream)["mappings"] == {
-        "\x00": "A",
-        "\x01": "B",
-        "\x10": "a",
-        "\x11": "b",
+        b"\x00\x00": "A",
+        b"\x00\x01": "B",
+        b"\x00\x10": "a",
+        b"\x00\x11": "b",
     }
 
 
@@ -1351,7 +1375,7 @@ def test_parse_embedded_cmap__comments_and_whitespace() -> None:
 
     assert _parse_embedded_cmap(stream) == {
         "codespacerange": {b"\x00\x00": b"\x00\x7f"},
-        "mappings": {"A": "a"},
+        "mappings": {b"A": "a"},
     }
 
 
@@ -1364,7 +1388,7 @@ def test_parse_embedded_cmap__without_newlines() -> None:
 
     assert _parse_embedded_cmap(stream) == {
         "codespacerange": {b"\x00\x00": b"\xff\xff"},
-        "mappings": {"\x03": "C"},
+        "mappings": {b"\x03": "C"},
     }
 
 
@@ -1373,7 +1397,7 @@ def test_parse_embedded_cmap__stream_with_str_data() -> None:
     stream = DecodedStreamObject()
     stream.set_data("1 beginbfchar\n<03> <0043>\nendbfchar")
 
-    assert _parse_embedded_cmap(stream)["mappings"] == {"\x03": "C"}
+    assert _parse_embedded_cmap(stream)["mappings"] == {b"\x03": "C"}
 
 
 def test_parse_embedded_cmap__follows_use_cmap() -> None:
@@ -1393,7 +1417,7 @@ def test_parse_embedded_cmap__follows_use_cmap() -> None:
 
     parsed = _parse_embedded_cmap(child)
 
-    assert parsed["mappings"] == {"\x01": "a", "\x02": "B"}
+    assert parsed["mappings"] == {b"\x01": "a", b"\x02": "B"}
     assert parsed["codespacerange"] == {b"\x00": b"\xff", b"\x00\x00": b"\xff\xff"}
 
 
@@ -1408,7 +1432,7 @@ def test_parse_embedded_cmap__resolves_indirect_use_cmap() -> None:
     child = DecodedStreamObject()
     child.set_data(b"1 beginbfchar\n<02> <0042>\nendbfchar")
     child[NameObject("/UseCMap")] = IndirectObject(42, 0, pdf)
-    assert _parse_embedded_cmap(child)["mappings"] == {"\x01": "A", "\x02": "B"}
+    assert _parse_embedded_cmap(child)["mappings"] == {b"\x01": "A", b"\x02": "B"}
 
 
 def test_parse_embedded_cmap__stops_at_use_cmap_cycle() -> None:
@@ -1420,7 +1444,7 @@ def test_parse_embedded_cmap__stops_at_use_cmap_cycle() -> None:
     first[NameObject("/UseCMap")] = second
     second[NameObject("/UseCMap")] = first
 
-    assert _parse_embedded_cmap(first)["mappings"] == {"\x01": "A", "\x02": "B"}
+    assert _parse_embedded_cmap(first)["mappings"] == {b"\x01": "A", b"\x02": "B"}
 
 def test_parse_embedded_cmap__skips_broken_codespace_range() -> None:
     """A codespace range that is not hexadecimal is skipped, not fatal."""
@@ -1436,7 +1460,7 @@ def test_parse_embedded_cmap__skips_broken_codespace_range() -> None:
 
     assert _parse_embedded_cmap(stream) == {
         "codespacerange": {},
-        "mappings": {"\x01": "A"},
+        "mappings": {b"\x01": "A"},
     }
 
 
@@ -1456,5 +1480,5 @@ def test_parse_embedded_cmap__skips_invalid_codespace_range() -> None:
 
     assert _parse_embedded_cmap(stream) == {
         "codespacerange": {b"\x00\x00": b"\xff\xff"},
-        "mappings": {"\x01": "A"},
+        "mappings": {b"\x01": "A"},
     }
