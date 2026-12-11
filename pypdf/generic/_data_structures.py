@@ -430,6 +430,23 @@ class DictionaryObject(dict[Any, Any], PdfObject):
             d__._clone(self, pdf_dest, force_duplicate, ignore_fields, visited)
         return d__
 
+    @staticmethod
+    def _has_compatible_type(src: "DictionaryObject", linked: "DictionaryObject") -> bool:
+        """Return True if either /Type is missing or both /Type entries match."""
+        src_type = src.get("/Type", None)
+        linked_type = linked.get("/Type", None)
+        return src_type is None or linked_type is None or src_type == linked_type
+
+    @staticmethod
+    def _is_chain_link(src: "DictionaryObject", key: str) -> bool:
+        """Return True if src[key] is an indirect link to a type-compatible dictionary."""
+        return (
+            key in src
+            and isinstance(src.raw_get(key), IndirectObject)
+            and isinstance(src[key], DictionaryObject)
+            and DictionaryObject._has_compatible_type(src, cast(DictionaryObject, src[key]))
+        )
+
     def _clone(
         self,
         src: "DictionaryObject",
@@ -466,36 +483,14 @@ class DictionaryObject(dict[Any, Any], PdfObject):
         #  object number for the cycle detection below, so its links are
         #  cloned by the generic loop at the end.
         if getattr(src, "indirect_reference", None) is not None and any(
-            field not in ignore_fields
-            and field in src
-            and isinstance(src.raw_get(field), IndirectObject)
-            and isinstance(src[field], DictionaryObject)
-            and (
-                src.get("/Type", None) is None
-                or cast(DictionaryObject, src[field]).get("/Type", None) is None
-                or src.get("/Type", None)
-                == cast(DictionaryObject, src[field]).get("/Type", None)
-            )
+            field not in ignore_fields and self._is_chain_link(src, field)
             for field in ["/Next", "/Prev", "/N", "/V"]
         ):
             ignore_fields = list(ignore_fields)
             for lst in (("/Next", "/Prev"), ("/N", "/V")):
                 for k in lst:
                     objs = []
-                    if (
-                        k in src
-                        and k not in self
-                        and isinstance(src.raw_get(k), IndirectObject)
-                        and isinstance(src[k], DictionaryObject)
-                        # If need to go further the idea is to check
-                        # that the types are the same
-                        and (
-                            src.get("/Type", None) is None
-                            or cast(DictionaryObject, src[k]).get("/Type", None) is None
-                            or src.get("/Type", None)
-                            == cast(DictionaryObject, src[k]).get("/Type", None)
-                        )
-                    ):
+                    if k not in self and self._is_chain_link(src, k):
                         cur_obj: DictionaryObject | None = cast(
                             "DictionaryObject", src[k]
                         )

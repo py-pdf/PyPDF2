@@ -69,6 +69,7 @@ from ._utils import (
     deprecation_with_replacement,
     logger_warning,
 )
+from ._writer_serializer import PdfFileSerializer
 from .actions import Action
 from .constants import (
     AnnotationDictionaryAttributes,
@@ -1608,11 +1609,7 @@ class PdfWriter(PdfDocCommon):
             if has_increment:
                 self._write_increment(stream)  # writes objs, xref stream and startxref
         else:
-            object_positions, free_objects = self._write_pdf_structure(stream)
-            xref_location = self._write_xref_table(
-                stream, object_positions, free_objects
-            )
-            self._write_trailer(stream, xref_location)
+            PdfFileSerializer(self).write(stream)
 
     def write(self, stream: Path | StrByteType) -> tuple[bool, IO[Any]]:
         """
@@ -1742,66 +1739,6 @@ class PdfWriter(PdfDocCommon):
         )
         xr.write_to_stream(stream)
         stream.write(f"\nendobj\nstartxref\n{xref_location}\n%%EOF\n".encode())  # eof
-
-    def _write_pdf_structure(self, stream: StreamType) -> tuple[list[int], list[int]]:
-        object_positions = []
-        free_objects = []
-        stream.write(self.pdf_header.encode() + b"\n")
-        stream.write(b"%\xE2\xE3\xCF\xD3\n")
-
-        for idnum, obj in enumerate(self._objects, start=1):
-            if obj is not None:
-                object_positions.append(stream.tell())
-                stream.write(f"{idnum} 0 obj\n".encode())
-                if self._encryption and obj != self._encrypt_entry:
-                    obj = self._encryption.encrypt_object(obj, idnum, 0)
-                obj.write_to_stream(stream)
-                stream.write(b"\nendobj\n")
-            else:
-                object_positions.append(-1)
-                free_objects.append(idnum)
-        free_objects.append(0)  # add 0 to loop in accordance with specification
-        return object_positions, free_objects
-
-    def _write_xref_table(
-        self, stream: StreamType, object_positions: list[int], free_objects: list[int]
-    ) -> int:
-        xref_location = stream.tell()
-        stream.write(b"xref\n")
-        stream.write(f"0 {len(self._objects) + 1}\n".encode())
-        stream.write(f"{free_objects[0]:0>10} {65535:0>5} f \n".encode())
-        free_idx = 1
-        for offset in object_positions:
-            if offset > 0:
-                stream.write(f"{offset:0>10} {0:0>5} n \n".encode())
-            else:
-                stream.write(f"{free_objects[free_idx]:0>10} {1:0>5} f \n".encode())
-                free_idx += 1
-        return xref_location
-
-    def _write_trailer(self, stream: StreamType, xref_location: int) -> None:
-        """
-        Write the PDF trailer to the stream.
-
-        To quote the PDF specification:
-            [The] trailer [gives] the location of the cross-reference table and
-            of certain special objects within the body of the file.
-        """
-        stream.write(b"trailer\n")
-        trailer = DictionaryObject(
-            {
-                NameObject(TrailerKeys.SIZE): NumberObject(len(self._objects) + 1),
-                NameObject(TrailerKeys.ROOT): self.root_object.indirect_reference,
-            }
-        )
-        if self._info is not None:
-            trailer[NameObject(TrailerKeys.INFO)] = self._info.indirect_reference
-        if self._file_identifiers is not None:
-            trailer[NameObject(TrailerKeys.ID)] = self._file_identifiers
-        if self._encrypt_entry:
-            trailer[NameObject(TrailerKeys.ENCRYPT)] = self._encrypt_entry.indirect_reference
-        trailer.write_to_stream(stream)
-        stream.write(f"\nstartxref\n{xref_location}\n%%EOF\n".encode())  # eof
 
     @property
     def metadata(self) -> DocumentInformation | None:

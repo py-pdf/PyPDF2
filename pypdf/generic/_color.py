@@ -37,14 +37,18 @@ class Color:
             4: DeviceCMYK,
         }
 
-        if (
-            color is not None
-            and (color_length := len(color)) in color_types
-            and (operator is None or color_types[color_length].color_operator == operator)
-            and all(isinstance(val, (int, float)) and 0.0 <= val <= 1.0 for val in color)
-        ):
+        if color is None:
+            return None
+
+        color_subclass = color_types.get(len(color))
+        if color_subclass is None:
+            return None
+
+        matches_operator = operator is None or color_subclass.color_operator == operator
+        values_are_normalized = all(isinstance(val, (int, float)) and 0.0 <= val <= 1.0 for val in color)
+
+        if matches_operator and values_are_normalized:
             # Create instance of the appropriate subclass
-            color_subclass = color_types[color_length]
             kwargs = dict(zip(color_subclass._ordered_fields, color, strict=True))
             return color_subclass(**kwargs)
 
