@@ -428,6 +428,24 @@ class PdfReader(PdfDocCommon):
             # indirect reference to object in object stream
             # read the entire object stream into memory
             stmnum, _idx = self.xref_objStm[indirect_reference.idnum]
+            if stmnum in self.xref_objStm:
+                # An object stream is itself a stream and cannot be stored in
+                # another object stream (ISO 32000-2:2020, 7.5.7).
+                if self.strict:
+                    raise PdfReadError(
+                        f"Object stream {stmnum} referenced by object {obj_id} "
+                        "cannot be stored in another object stream."
+                    )
+                logger_warning(
+                    (
+                        "Object stream %(stmnum)d referenced by object %(obj_id)d "
+                        "cannot be stored in another object stream; ignoring it."
+                    ),
+                    source=__name__,
+                    stmnum=stmnum,
+                    obj_id=obj_id,
+                )
+                return NullObject()
             obj_stm = IndirectObject(stmnum, 0, self).get_object()
             # This is an xref to a stream, so its type better be a stream.
             # A missing or wrongly typed object stream (e.g. in a truncated
