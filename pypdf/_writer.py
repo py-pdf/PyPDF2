@@ -1392,13 +1392,16 @@ class PdfWriter(PdfDocCommon):
         if self.incremental:
             object_ids = self._collect_incremental_clone_object_ids(reader)
             self._objects = [None] * (object_ids[-1] if object_ids else 0)
+            # Generation numbers only increase when an object number is reused,
+            # thus the highest one is the version the references point to.
+            # Iterating in ascending order lets the highest generation win.
+            generations = {
+                object_id: generation
+                for generation in sorted(reader.xref)
+                for object_id in reader.xref[generation]
+            }
             for object_id in object_ids:
-                # Generation numbers only increase when an object number is reused,
-                # thus the highest one is the version the references point to.
-                generation = max(
-                    (generation for generation, entries in reader.xref.items() if object_id in entries),
-                    default=0,
-                )
+                generation = generations.get(object_id, 0)
                 reader_object = reader.get_object(IndirectObject(object_id, generation, reader))
                 if reader_object is not None:
                     self._objects[object_id - 1] = reader_object.replicate(self)

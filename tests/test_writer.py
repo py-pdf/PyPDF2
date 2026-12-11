@@ -4869,6 +4869,66 @@ def test_clone_reader_document_root__incremental__unknown_object():
         writer.clone_reader_document_root(reader)
 
 
+def test_clone_reader_document_root__incremental__highest_generation():
+    """Each object is taken with the highest generation listed in the cross-reference tables."""
+    data = bytearray(b"%PDF-1.4\n")
+    offsets: dict[tuple[int, int], int] = {}
+    for object_number, generation, body in (
+            (1, 0, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, 0, b"<< /Type /Pages /Kids [] /Count 0 >>"),
+            (3, 0, b"30"),
+            (4, 0, b"40"),
+    ):
+        offsets[object_number, generation] = len(data)
+        data += b"%d %d obj\n%s\nendobj\n" % (object_number, generation, body)
+    first_xref = len(data)
+    data += b"xref\n0 5\n0000000000 65535 f \n"
+    for object_number in range(1, 5):
+        data += b"%010d 00000 n \n" % offsets[object_number, 0]
+    data += b"trailer\n<< /Root 1 0 R /Size 5 >>\nstartxref\n%d\n%%%%EOF\n" % first_xref
+
+    # Incremental update: object 3 is reused with generation 2.
+    offsets[3, 2] = len(data)
+    data += b"3 2 obj\n32\nendobj\n"
+    second_xref = len(data)
+    data += b"xref\n3 1\n%010d 00002 n \n" % offsets[3, 2]
+    data += b"trailer\n<< /Root 1 0 R /Size 5 /Prev %d >>\nstartxref\n%d\n%%%%EOF\n" % (first_xref, second_xref)
+
+    reader = PdfReader(BytesIO(bytes(data)))
+    assert 3 in reader.xref[0]
+    assert 3 in reader.xref[2]
+
+    writer = PdfWriter(reader, incremental=True)
+    assert writer._objects[2:] == [NumberObject(32), NumberObject(40)]
+
+
+@pytest.mark.timeout(5)  # Previously: 12 seconds
+def test_clone_reader_document_root__incremental__many_generations():
+    """Objects are cloned quickly from a cross-reference table with many generation numbers."""
+    object_count = generation_count = 30_000
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = [len(data)]
+    data += b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    offsets.append(len(data))
+    data += b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
+    for object_number in range(3, object_count + 1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n%d\nendobj\n" % (object_number, object_number)
+    xref_offset = len(data)
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % (object_count + 1)
+    data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    # Free entries, each with its own generation number.
+    data += b"%d %d\n" % (object_count + 1, generation_count)
+    data += b"".join(b"0000000000 %05d f \n" % generation for generation in range(1, generation_count + 1))
+    data += b"trailer\n<< /Root 1 0 R /Size %d >>\nstartxref\n%d\n%%%%EOF\n" % (
+        object_count + generation_count + 1, xref_offset
+    )
+
+    writer = PdfWriter(BytesIO(bytes(data)), incremental=True)
+    assert len(writer._objects) == object_count
+    assert writer._objects[-1] == object_count
+
+
 def test_encrypt__incremental():
     writer = PdfWriter(RESOURCE_ROOT / "crazyones.pdf", incremental=True)
     writer.add_blank_page(width=10, height=10)
