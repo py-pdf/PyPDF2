@@ -139,6 +139,14 @@ def _get_font_resources(resources: Any) -> DictionaryObject:
     return fonts
 
 
+def _get_procedure_sets(resources: DictionaryObject) -> ArrayObject:
+    """Return the /ProcSet of the resources, or an empty array if missing or null."""
+    procedure_sets = resources.get(Resources.PROC_SET, NullObject()).get_object()
+    if is_null_or_none(procedure_sets):
+        return ArrayObject()
+    return cast(ArrayObject, procedure_sets)
+
+
 def _get_rectangle(self: Any, name: str, defaults: Iterable[str]) -> RectangleObject:
     retval: PdfObject = self.get(name, NullObject()).get_object()
     if isinstance(retval, RectangleObject):
@@ -1166,12 +1174,16 @@ class PageObject(DictionaryObject):
 
         if copy_original:
             merged_type_resources = DictionaryObject()
-            merged_type_resources.update(original_resources.get(resource_type, DictionaryObject()).get_object())
+            original_type_resources = original_resources.get(resource_type, NullObject()).get_object()
+            if not is_null_or_none(original_type_resources):
+                merged_type_resources.update(original_type_resources)
         else:
             merged_type_resources = cast(DictionaryObject, original_resources[resource_type])
         page2_type_resources = cast(
-            DictionaryObject, page2_resources.get(resource_type, DictionaryObject()).get_object()
+            DictionaryObject, page2_resources.get(resource_type, NullObject()).get_object()
         )
+        if is_null_or_none(page2_type_resources):
+            page2_type_resources = DictionaryObject()
         rename_mapping = {}
         for key in page2_type_resources:
             unique_key, same_value = compute_unique_key(key)
@@ -1417,9 +1429,9 @@ class PageObject(DictionaryObject):
         new_resources[NameObject(Resources.PROC_SET)] = ArrayObject(
             sorted(
                 set(
-                    original_resources.get(Resources.PROC_SET, ArrayObject()).get_object()
+                    _get_procedure_sets(original_resources)
                 ).union(
-                    set(page2_resources.get(Resources.PROC_SET, ArrayObject()).get_object())
+                    set(_get_procedure_sets(page2_resources))
                 )
             )
         )
@@ -1501,19 +1513,19 @@ class PageObject(DictionaryObject):
             Resources.FONT,
             Resources.PROPERTIES,
         ):
-            if resource_type in page2_resources:
-                if resource_type not in original_resources:
+            if not is_null_or_none(page2_resources.get(resource_type)):
+                if is_null_or_none(original_resources.get(resource_type)):
                     original_resources[NameObject(resource_type)] = DictionaryObject()
                 _, new_rename = self._merge_resources(
                     original_resources, page2_resources, resource_type, False
                 )
                 rename.update(new_rename)
         # Combine /ProcSet sets
-        if Resources.PROC_SET in page2_resources:
-            if Resources.PROC_SET not in original_resources:
+        if not is_null_or_none(page2_resources.get(Resources.PROC_SET)):
+            if is_null_or_none(original_resources.get(Resources.PROC_SET)):
                 original_resources[NameObject(Resources.PROC_SET)] = ArrayObject()
             procedure_sets = cast(ArrayObject, original_resources[Resources.PROC_SET])
-            for procedure_set in cast(ArrayObject, page2_resources[Resources.PROC_SET]):
+            for procedure_set in _get_procedure_sets(page2_resources):
                 if procedure_set not in procedure_sets:
                     procedure_sets.append(procedure_set)
             procedure_sets.sort()

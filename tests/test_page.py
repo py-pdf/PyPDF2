@@ -1686,6 +1686,40 @@ def test_merge_page__resources_are_not_a_dictionary(caplog, resources, expected,
         assert expected in caplog.text
 
 
+@pytest.mark.parametrize("category", ["/XObject", "/Font", "/ProcSet"])
+@pytest.mark.parametrize("null_page", ["target", "merged"])
+@pytest.mark.parametrize("attached", [True, False], ids=["writer page", "detached page"])
+def test_merge_page__ignores_null_resource_category(category, null_page, attached):
+    """A null resource category is the same as a missing one, so the other one is kept."""
+    def resources() -> DictionaryObject:
+        font = DictionaryObject({NameObject("/Type"): NameObject("/Font")})
+        form = DictionaryObject({NameObject("/Type"): NameObject("/XObject")})
+        return DictionaryObject(
+            {
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+                NameObject("/XObject"): DictionaryObject({NameObject("/X1"): form}),
+                NameObject("/ProcSet"): ArrayObject([NameObject("/PDF")]),
+            }
+        )
+
+    writer = PdfWriter()
+    if attached:
+        target = writer.add_blank_page(72, 72)
+    else:
+        target = PageObject.create_blank_page(None, 72, 72)
+    merged = PdfWriter().add_blank_page(72, 72)
+    target[NameObject("/Resources")] = resources()
+    merged[NameObject("/Resources")] = resources()
+    {"target": target, "merged": merged}[null_page]["/Resources"][NameObject(category)] = NullObject()
+
+    target.merge_page(merged)
+
+    result = target["/Resources"]
+    assert "/F1" in result["/Font"]
+    assert "/X1" in result["/XObject"]
+    assert result["/ProcSet"] == ["/PDF"]
+
+
 def test_get_contents_from_nullobject():
     """Issue #2157"""
     writer = PdfWriter()
