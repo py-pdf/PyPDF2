@@ -106,11 +106,13 @@ def _parse_encoding(
             encoding = dict(
                 zip(range(256), charset_encoding[cast(str, ft["/BaseFont"])], strict=True)
             )
-        else:
+        elif not is_symbolic_truetype_font:
             # Set StandardEncoding as fallback option.
             encoding = dict(
                 zip(range(256), charset_encoding["/StandardEncoding"], strict=True)
             )
+        else:
+            encoding = {}
         # Overwrite the standard encoding with the encoding information from the embedded font file.
         _correct_encoding(embedded_font_encoding, encoding)
         return encoding
