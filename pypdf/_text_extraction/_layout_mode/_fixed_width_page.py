@@ -52,7 +52,7 @@ def set_font_operation(state_mgr: TextStateManager, fonts: dict[str, Font], oper
 
     Args:
         state_mgr: the text state manager to update
-        fonts: font dictionary as returned by PageObject._layout_mode_fonts()
+        fonts: the fonts of the page resources, keyed by font name
         operands: the Tf operator's operands: [name, size]
 
     """
@@ -70,7 +70,7 @@ def resolve_font(fonts: dict[str, Font], name: str) -> Font:
     the existing incomplete-output path instead of raising KeyError.
 
     Args:
-        fonts: font dictionary as returned by PageObject._layout_mode_fonts()
+        fonts: the fonts of the page resources, keyed by font name
         name: font name supplied by a Tf operator
 
     Returns:
@@ -131,7 +131,7 @@ def recurse_to_target_op(
         ops: iterator of operators in content stream
         text_state_mgr: a TextStateManager instance
         end_target: Either b"Q" (ends b"q" op) or b"ET" (ends b"BT" op)
-        fonts: font dictionary as returned by PageObject._layout_mode_fonts()
+        fonts: the fonts of the page resources, keyed by font name
 
     Returns:
         tuple: list of BTGroup dicts + list of TextStateParams dataclass instances.

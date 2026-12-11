@@ -139,6 +139,33 @@ def _get_font_resources(resources: Any) -> DictionaryObject:
     return fonts
 
 
+def _create_fonts(font_resources: DictionaryObject) -> dict[str, Font]:
+    """
+    Create a Font for every entry of a /Font resource dictionary.
+
+    Both text extraction modes use this, so that they read the same fonts. An
+    entry that is not a font dictionary, or that cannot be resolved, is
+    skipped.
+
+    Returns:
+        The Font objects, keyed by font name.
+
+    """
+    fonts: dict[str, Font] = {}
+    for font_name in font_resources:
+        try:
+            font_dictionary = font_resources[font_name]
+        except (AttributeError, TypeError):
+            continue
+        if not isinstance(font_dictionary, DictionaryObject):
+            continue
+        try:
+            fonts[font_name] = Font.from_font_resource(font_dictionary)
+        except (AttributeError, TypeError):
+            continue
+    return fonts
+
+
 def _get_rectangle(self: Any, name: str, defaults: Iterable[str]) -> RectangleObject:
     retval: PdfObject = self.get(name, NullObject()).get_object()
     if isinstance(retval, RectangleObject):
@@ -2012,19 +2039,17 @@ class PageObject(DictionaryObject):
             # file as not damaged, no need to check for TJ or Tj
             return ""
 
-        font_resources: dict[str, DictionaryObject] = {}
-        fonts: dict[str, Font] = {}
-        if font_resources_dict := _get_font_resources(resources_dict):
-            for font_resource in font_resources_dict:
-                try:
-                    font_resource_object = cast(DictionaryObject, font_resources_dict[font_resource].get_object())
-                    font_resources[font_resource] = font_resource_object
-                    fonts[font_resource] = Font.from_font_resource(font_resource_object)
-                    # Override space width, if the user supplied a space_width value
-                    if isinstance(space_width, (float, int)):
-                        fonts[font_resource].space_width = space_width
-                except (AttributeError, TypeError):
-                    pass
+        font_resources = _get_font_resources(resources_dict)
+        fonts = _create_fonts(font_resources)
+        # Only fonts that could be created, so that Tf never resolves an entry
+        # that _create_fonts had to skip.
+        font_dictionaries = {
+            font_name: cast(DictionaryObject, font_resources[font_name]) for font_name in fonts
+        }
+        # Override space width, if the user supplied a space_width value
+        if isinstance(space_width, (float, int)):
+            for font in fonts.values():
+                font.space_width = space_width
 
         from ._text_extraction import _get_content_stream_for_text  # noqa: PLC0415
 
@@ -2044,7 +2069,7 @@ class PageObject(DictionaryObject):
 
         # Initialize the extractor with the necessary parameters
         extractor = TextExtraction()
-        extractor.initialize_extraction(orientations, visitor_text, font_resources, fonts)
+        extractor.initialize_extraction(orientations, visitor_text, font_dictionaries, fonts)
 
         for operands, operator in content.operations:
             if visitor_operand_before is not None:
@@ -2198,46 +2223,6 @@ class PageObject(DictionaryObject):
             known_ids.discard(xform_id)
         return text
 
-    def _layout_mode_fonts(self) -> dict[str, Font]:
-        """
-        Get fonts formatted for "layout" mode text extraction.
-
-        Returns:
-            Dict[str, Font]: dictionary of Font instances keyed by font name
-
-        """
-        # Font retrieval logic adapted from pypdf.PageObject._extract_text()
-        obj: Any = self
-        fonts: dict[str, Font] = {}
-        visited: set[int] = set()
-        while True:
-            obj_id = id(obj)
-            if obj_id in visited:
-                logger_warning("Detected cycle in /Parent hierarchy when retrieving fonts.", source=__name__)
-                break
-            visited.add(obj_id)
-
-            resources_dict: Any = obj.get(PageAttributes.RESOURCES, DictionaryObject()).get_object()
-            if not isinstance(resources_dict, DictionaryObject):
-                logger_warning(
-                    "Page resources are not a dictionary: %(resources)s",
-                    source=__name__,
-                    resources=resources_dict,
-                )
-                resources_dict = DictionaryObject()
-            if self.pdf is not None and (font_resources := _get_font_resources(resources_dict)):
-                for font_name in font_resources:
-                    font_object = font_resources[font_name]
-                    if isinstance(font_object, DictionaryObject):
-                        fonts[font_name] = Font.from_font_resource(font_object)
-
-            parent = obj.get("/Parent", NullObject()).get_object()
-            if not isinstance(parent, DictionaryObject):
-                break
-            obj = parent
-
-        return fonts
-
     def _layout_mode_text(
         self,
         space_vertically: bool = True,
@@ -2259,7 +2244,7 @@ class PageObject(DictionaryObject):
             debug_path (Path | None): if supplied, must target a directory.
                 creates the following files with debug information for layout mode
                 functions if supplied:
-                  - fonts.json: output of self._layout_mode_fonts
+                  - fonts.json: the fonts of the page resources
                   - tjs.json: individual text render ops with corresponding transform matrices
                   - bts.json: text render ops left justified and grouped by BT/ET operators
                   - bt_groups.json: BT/ET operations grouped by rendered y-coord (aka lines)
@@ -2272,7 +2257,7 @@ class PageObject(DictionaryObject):
                 closely adheres to the rendered layout in the source pdf.
 
         """
-        fonts = self._layout_mode_fonts()
+        fonts = _create_fonts(_get_font_resources(_get_page_resources(self)))
         if debug_path:  # pragma: no cover
             import json  # noqa: PLC0415
 
@@ -2370,7 +2355,7 @@ class PageObject(DictionaryObject):
                 creates the following files with debug information for layout mode
                 functions if supplied:
 
-                  - fonts.json: output of self._layout_mode_fonts
+                  - fonts.json: the fonts of the page resources
                   - tjs.json: individual text render ops with corresponding transform matrices
                   - bts.json: text render ops left justified and grouped by BT/ET operators
                   - bt_groups.json: BT/ET operations grouped by rendered y-coord (aka lines)
