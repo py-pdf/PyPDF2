@@ -29,12 +29,12 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any
 
 from .._codecs import encoding_dict_from_named_encoding
 from ..generic import DictionaryObject, TextStringObject
 from ..generic._font import Font, FontDescriptor
-from . import OrientationNotFoundError, crlf_space_check, get_display_str, get_text_operands, mult
+from . import OrientationNotFoundError, _FontState, crlf_space_check, get_display_str, get_text_operands, mult
 
 
 def _get_number_operand(operands: list[Any], index: int, default: float) -> float:
@@ -42,15 +42,6 @@ def _get_number_operand(operands: list[Any], index: int, default: float) -> floa
     if index < len(operands) and isinstance(operands[index], (int, float)):
         return float(operands[index])
     return default
-
-
-class _FontState(NamedTuple):
-    """Font values the line and word-gap checks use for the text shown before a move."""
-
-    font_resource: DictionaryObject | None
-    font_size: float
-    synthetic_space_threshold: float
-    str_height: float
 
 
 @dataclass
@@ -176,7 +167,10 @@ class TextExtraction:
             if operator == b"Tj" and self._pending_move is not None:
                 pending_move = self._pending_move
                 self._pending_move = None
-                self._post_process_text_operation(pending_move.str_widths, pending_move.font_state)
+                self._post_process_text_operation(
+                    pending_move.str_widths,
+                    pending_move.font_state._replace(next_font_size=self.font_size),
+                )
             str_widths = handler(operands)
 
             # Post-process operations that affect text positioning. A move only matters once
@@ -185,6 +179,8 @@ class TextExtraction:
             # must not break the line when the next text object continues on it.
             # The font values are taken at the first move, as when moves were compared right away,
             # so a smaller font set before a superscript does not make its rise a line break.
+            # A font change after the move is still checked against the font of the text, so a
+            # larger font on the previous line does not hide a real line break (#4568).
             if operator in {b"Td", b"Tm", b"T*"}:
                 if self._pending_move is None:
                     self._pending_move = _PendingMove(str_widths or 0.0, self._font_state())
@@ -215,7 +211,11 @@ class TextExtraction:
             self.font_resource, self.font_size, synthetic_space_threshold, self._actual_str_size["str_height"]
         )
 
-    def _post_process_text_operation(self, str_widths: float, font_state: _FontState | None = None) -> None:
+    def _post_process_text_operation(
+        self,
+        str_widths: float,
+        font_state: _FontState | None = None,
+    ) -> None:
         """Handle common post-processing for text positioning operations."""
         text_was_empty = self.text == ""
         if font_state is None:
@@ -226,14 +226,12 @@ class TextExtraction:
                 (self.cm_prev, self.tm_prev),
                 (self.cm_matrix, self.tm_matrix),
                 (self.memo_cm, self.memo_tm),
-                font_state.font_resource,
+                font_state,
                 self.orientations,
                 self.output,
-                font_state.font_size,
                 self.visitor_text,
                 str_widths,
                 self.compute_str_widths(font_state.synthetic_space_threshold * font_state.font_size),
-                font_state.str_height,
                 self._line_span,
             )
             if text_was_empty or self.text == "":
