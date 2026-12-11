@@ -712,7 +712,32 @@ def test_tm_lower_than_a_larger_previous_line_starts_a_new_line(content_stream: 
     assert page.extract_text(extraction_mode="layout") == "Line one\nLine two"
 
 
-def test_superscript_after_a_move_and_font_change_stays_on_the_line() -> None:
+@pytest.mark.parametrize(
+    "content_stream",
+    [
+        (
+            b"BT -1 0 0 -1 600 651.6 Tm /F1 30 Tf (Line one) Tj ET "
+            b"BT -1 0 0 -1 600 671.1 Tm /F1 11.5 Tf (Line two) Tj ET"
+        ),
+        (
+            b"BT 0 1 -1 0 651.6 60 Tm /F1 30 Tf (Line one) Tj ET "
+            b"BT 0 1 -1 0 671.1 60 Tm /F1 11.5 Tf (Line two) Tj ET"
+        ),
+        (
+            b"BT 0 -1 1 0 671.1 60 Tm /F1 30 Tf (Line one) Tj ET "
+            b"BT 0 -1 1 0 651.6 60 Tm /F1 11.5 Tf (Line two) Tj ET"
+        ),
+    ],
+    ids=["orientation-180", "orientation-90", "orientation-270"],
+)
+def test_downward_move_below_larger_font_breaks_line_for_rotated_text(content_stream: bytes) -> None:
+    page = PdfReader(_page_with_helvetica(content_stream)).pages[0]
+
+    assert page.extract_text() == "Line one\nLine two"
+
+
+@pytest.mark.parametrize("text_y", [705.52, 707.5], ids=["small-rise", "larger-rise"])
+def test_superscript_after_a_move_and_font_change_stays_on_the_line(text_y: float) -> None:
     """A small rise with a smaller font is a superscript, not a new line (#4432/#4568).
 
     The move font is still the one of the previous text, so the rise is compared with
@@ -720,11 +745,22 @@ def test_superscript_after_a_move_and_font_change_stays_on_the_line() -> None:
     """
     content_stream = (
         b"BT /F1 12 Tf 1 0 0 1 60 700 Tm (x) Tj "
-        b"1 0 0 1 66 705.52 Tm /F1 6.24 Tf (1) Tj ET"
+        + f"1 0 0 1 66 {text_y} Tm /F1 6.24 Tf (1) Tj ET".encode()
     )
     page = PdfReader(_page_with_helvetica(content_stream)).pages[0]
 
     assert page.extract_text() == "x1"
+
+
+def test_subscript_after_a_move_and_font_change_stays_on_the_line() -> None:
+    """A small downward move with a smaller font is a subscript, not a new line."""
+    content_stream = (
+        b"BT /F1 12 Tf 1 0 0 1 60 700 Tm (x) Tj "
+        b"1 0 0 1 66 695.1 Tm /F1 6 Tf (2) Tj ET"
+    )
+    page = PdfReader(_page_with_helvetica(content_stream)).pages[0]
+
+    assert page.extract_text() == "x2"
 
 
 @pytest.mark.enable_socket

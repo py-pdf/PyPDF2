@@ -29,12 +29,12 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any
 
 from .._codecs import encoding_dict_from_named_encoding
 from ..generic import DictionaryObject, TextStringObject
 from ..generic._font import Font, FontDescriptor
-from . import OrientationNotFoundError, crlf_space_check, get_display_str, get_text_operands, mult
+from . import OrientationNotFoundError, _FontState, crlf_space_check, get_display_str, get_text_operands, mult
 
 
 def _get_number_operand(operands: list[Any], index: int, default: float) -> float:
@@ -42,15 +42,6 @@ def _get_number_operand(operands: list[Any], index: int, default: float) -> floa
     if index < len(operands) and isinstance(operands[index], (int, float)):
         return float(operands[index])
     return default
-
-
-class _FontState(NamedTuple):
-    """Font values the line and word-gap checks use for the text shown before a move."""
-
-    font_resource: DictionaryObject | None
-    font_size: float
-    space_width: float
-    str_height: float
 
 
 @dataclass
@@ -175,7 +166,8 @@ class TextExtraction:
                 pending_move = self._pending_move
                 self._pending_move = None
                 self._post_process_text_operation(
-                    pending_move.str_widths, pending_move.font_state, self.font_size
+                    pending_move.str_widths,
+                    pending_move.font_state._replace(next_font_size=self.font_size),
                 )
             str_widths = handler(operands)
 
@@ -218,7 +210,6 @@ class TextExtraction:
         self,
         str_widths: float,
         font_state: _FontState | None = None,
-        text_font_size: float | None = None,
     ) -> None:
         """Handle common post-processing for text positioning operations."""
         text_was_empty = self.text == ""
@@ -230,16 +221,13 @@ class TextExtraction:
                 (self.cm_prev, self.tm_prev),
                 (self.cm_matrix, self.tm_matrix),
                 (self.memo_cm, self.memo_tm),
-                font_state.font_resource,
+                font_state,
                 self.orientations,
                 self.output,
-                font_state.font_size,
                 self.visitor_text,
                 str_widths,
                 self.compute_str_widths(font_state.space_width),
-                font_state.str_height,
                 self._line_span,
-                text_font_size,
             )
             if text_was_empty or self.text == "":
                 self.memo_cm = self.cm_matrix.copy()
