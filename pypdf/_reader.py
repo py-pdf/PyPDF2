@@ -1335,16 +1335,31 @@ class PdfReader(PdfDocCommon):
         TrailerKeys.ROOT, TrailerKeys.ENCRYPT, TrailerKeys.INFO, TrailerKeys.ID, TrailerKeys.SIZE
     )
 
+    def _try_read_xref_stm(self, stream: StreamType, xref_stm: int) -> None:
+        p = stream.tell()
+        try:
+            stream.seek(xref_stm + 1, 0)
+            self._read_pdf15_xref_stream(stream)
+        except MemoryError:  # pragma: no cover  # TODO: BLE001
+            raise
+        except LimitReachedError:
+            # Do not continue on reaching the resource limits.
+            raise
+        except Exception:
+            logger_warning(
+                "XRef object at %(xref_stm)d can not be read, some object may be missing",
+                source=__name__,
+                xref_stm=xref_stm,
+            )
+        stream.seek(p, 0)
+
     def _process_xref_stream(self, xrefstream: DictionaryObject, stream: StreamType) -> None:
         """Process and handle the xref stream."""
         for key in self._XREF_STREAM_TRAILER_KEYS:
             if key in xrefstream and key not in self.trailer:
                 self.trailer[NameObject(key)] = xrefstream.raw_get(key)
         if "/XRefStm" in xrefstream:
-            p = stream.tell()
-            stream.seek(cast(int, xrefstream["/XRefStm"]) + 1, 0)
-            self._read_pdf15_xref_stream(stream)
-            stream.seek(p, 0)
+            self._try_read_xref_stm(stream, cast(int, xrefstream["/XRefStm"]))
 
     def _read_xref(self, stream: StreamType) -> int | None:
         self._read_standard_xref_table(stream)
@@ -1358,22 +1373,7 @@ class PdfReader(PdfDocCommon):
             if key not in self.trailer:
                 self.trailer[key] = value
         if "/XRefStm" in new_trailer:
-            p = stream.tell()
-            stream.seek(cast(int, new_trailer["/XRefStm"]) + 1, 0)
-            try:
-                self._read_pdf15_xref_stream(stream)
-            except MemoryError:  # pragma: no cover  # TODO: BLE001
-                raise
-            except LimitReachedError:
-                # Do not continue on reaching the resource limits.
-                raise
-            except Exception:
-                logger_warning(
-                    "XRef object at %(xref_stm)d can not be read, some object may be missing",
-                    source=__name__,
-                    xref_stm=int(new_trailer["/XRefStm"]),
-                )
-            stream.seek(p, 0)
+            self._try_read_xref_stm(stream, cast(int, new_trailer["/XRefStm"]))
         if "/Prev" in new_trailer:
             return cast(int, new_trailer["/Prev"])
         return None
@@ -1491,7 +1491,10 @@ class PdfReader(PdfDocCommon):
         index_pairs = xref_stream.get("/Index", [0, xref_stream["/Size"]])
 
         entry_sizes = cast(list[int], xref_stream.get("/W"))
-        assert len(entry_sizes) >= 3
+        if not isinstance(entry_sizes, list) or len(entry_sizes) < 3:
+            raise PdfReadError(
+                f"XRef stream /W must have at least 3 entries, got {entry_sizes!r}."
+            )
         if self.strict and len(entry_sizes) > 3:
             raise PdfReadError(f"Too many entry sizes: {entry_sizes}")
         index_pairs = self._sanitize_pdf15_xref_stream_index_pairs(

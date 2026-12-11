@@ -4,7 +4,6 @@ Code related to text extraction.
 Some parts are still in _page.py. In doubt, they will stay there.
 """
 
-import codecs
 import math
 import re
 from collections.abc import Callable, Mapping
@@ -202,73 +201,64 @@ def crlf_space_check(  # noqa: PLR0913, PLR0917
     return text, output, cm_prev, tm_prev, line_span
 
 
-def _count_codes(operand: str | bytes, text: str, font: Font) -> tuple[int, int]:
-    """
-    Count the character codes of a shown string and the single-byte codes 32 in it.
-
-    Character spacing applies to every character code and word spacing only to
-    the single-byte code 32 (Section 9.3.3 of the PDF 2.0 specification).
-
-    Args:
-        operand: The string operand as found in the content stream.
-        text: The character codes of the operand, or the operand itself if it
-            is a str.
-        font: The font used to show the string.
-
-    Returns:
-        The number of character codes and the number of single-byte codes 32.
-
-    """
-    if isinstance(operand, str):
-        if not isinstance(operand, TextStringObject):
-            # The " " that process_tj_offset adds for a gap in a TJ array: no code was shown.
-            return 0, 0
-        # A content stream that was not parsed as bytes, like one changed by a PdfWriter,
-        # has text strings. Count the codes of the bytes they were read from.
-        operand = operand.get_original_bytes()
-    if isinstance(font.encoding, dict):  # Simple font, one byte per code.
-        return len(operand), operand.count(b" ")
-    if codecs.lookup(font.encoding).name == "utf-16-be":
-        # Two bytes per code. Counting the decoded characters instead would
-        # merge two codes forming a surrogate pair into one character.
-        return len(operand) // 2, 0
-    # Multi-byte encodings like Shift-JIS decode one character per code and
-    # keep the ASCII range as single-byte codes.
-    return len(text), text.count(" ")
-
-
 def get_text_operands(
     operands: list[str | TextStringObject],
     cm_matrix: list[float],
     tm_matrix: list[float],
     font: Font,
-    orientations: tuple[int, ...]
-) -> tuple[str, bool, float, int, int]:
-    text: str = ""
-    is_str_operands = False
-    widths: float = 0.0
-    glyph_count = 0
-    space_count = 0
-    width_cache: dict[str, float] = {}
-    m = mult(tm_matrix, cm_matrix)
-    orientation = orient(m)
-    if orientation in orientations and len(operands) > 0:
-        if isinstance(operands[0], str):
-            text = operands[0]
-            is_str_operands = True
-        else:
-            text = font.decode(operands[0])
-        glyph_count, space_count = _count_codes(operands[0], text, font)
-        for char in text:
-            if char == font.space_char:
-                widths += font.space_width
-            else:
-                if char not in width_cache:
-                    width_cache[char] = font.get_text_width(char)
-                widths += width_cache[char]
+    orientations: tuple[int, ...],
+    font_size: float,
+    character_spacing: float,
+    word_spacing: float,
+    horizontal_scaling: float,
+) -> tuple[str, bool, float]:
+    """
+    Get the character codes of a shown string and how far they move the text position.
 
-    width_cache.clear()
-    return (text, is_str_operands, widths, glyph_count, space_count)
+    Args:
+        operands: The operands of the text-showing operator.
+        cm_matrix: The current transformation matrix.
+        tm_matrix: The text matrix.
+        font: The font used to show the string.
+        orientations: The orientations to extract.
+        font_size: The font size Tfs.
+        character_spacing: The character spacing Tc.
+        word_spacing: The word spacing Tw.
+        horizontal_scaling: The horizontal scaling Th, the operand of Tz divided by 100.
+
+    Returns:
+        The character codes, or the operand itself if it is a str; whether the
+        operand is a str; and the advance in thousandths of a text space unit.
+
+    """
+    m = mult(tm_matrix, cm_matrix)
+    if orient(m) not in orientations or len(operands) == 0:
+        return "", False, 0.0
+    operand = operands[0]
+    if not isinstance(operand, str):
+        codes = font.decode(operand)
+        advance = font.get_advance(
+            codes,
+            font_size=font_size,
+            character_spacing=character_spacing,
+            word_spacing=word_spacing,
+            horizontal_scaling=horizontal_scaling,
+        )
+        return codes, False, advance
+    # A str operand has no codes to measure: the glyph widths are those of its
+    # characters, and the spacing is that of the codes it was read from.
+    if isinstance(operand, TextStringObject):
+        # A content stream that was not parsed as bytes, like one changed by a
+        # PdfWriter, has text strings.
+        spacing = font.get_spacing(
+            font.decode(operand.get_original_bytes()),
+            character_spacing=character_spacing,
+            word_spacing=word_spacing,
+        )
+    else:
+        # The " " that process_tj_offset adds for a gap in a TJ array: no code was shown.
+        spacing = 0.0
+    return operand, True, (font.get_advance(operand, font_size=font_size) + spacing * 1000) * horizontal_scaling
 
 
 def get_display_str(

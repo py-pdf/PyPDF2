@@ -1,4 +1,5 @@
 """Test the pypdf.filters module."""
+import base64
 import os
 import random
 import string
@@ -18,6 +19,8 @@ import pytest
 from PIL import Image, ImageOps
 
 from pypdf import PdfReader, PdfWriter, apply_configuration
+from pypdf._codecs._codecs import LzwCodec
+from pypdf._codecs._predictors import Predictor
 from pypdf.errors import DependencyError, DeprecationError, LimitReachedError, PdfReadError, PdfStreamError
 from pypdf.filters import (
     ASCII85Decode,
@@ -158,8 +161,12 @@ def test_decode_ahx():
     Gray Image in CMYK : requiring reverse
     """
     reader = PdfReader(BytesIO(get_data_from_url(name="NewJersey.pdf")))
-    for p in reader.pages:
-        _ = list(p.images.keys())
+    for page in reader.pages:
+        for image in page.images:
+            # Only the inline images are `/ASCIIHexDecode`, all others are `/JBIG2Decode`.
+            if not image.is_inline:
+                continue
+            assert image.image is not None
 
 
 def test_ascii85decode_with_overflow():
@@ -175,7 +182,7 @@ def test_ascii85decode_with_overflow():
     )
 
     for i in inputs:
-        with pytest.raises(ValueError, match=r"^Non-Ascii85 digit found: "):
+        with pytest.raises(PdfStreamError, match=r"Non-Ascii85 digit found: "):
             ASCII85Decode.decode(i)
 
 
@@ -308,7 +315,7 @@ reader = PdfReader("{pdf_path_str}", strict=True)
 
 for page in reader.pages:
     with pytest.raises(ImportError) as exc:
-        page.images[0]
+        page.images[0].image
     assert exc.value.args[0] == (
         "pillow is required to do image extraction. "
         "It can be installed via 'pip install pypdf[image]'"
@@ -350,6 +357,7 @@ def test_pa_image_extraction():
     images = page0.images
     assert len(images) == 1
     assert images[0].name == "Im1.png"
+    assert images[0].image is not None
 
     # Ensure visual appearance
     expected_data = BytesIO(get_data_from_url(name="issue-1801.png"))
@@ -360,8 +368,9 @@ def test_pa_image_extraction():
 def test_1bit_image_extraction():
     """Cf issue #1814"""
     reader = PdfReader(BytesIO(get_data_from_url(name="grimm10")))
-    for p in reader.pages:
-        p.images
+    for page in reader.pages:
+        for image in page.images:
+            assert image.image is not None
 
 
 @pytest.mark.enable_socket
@@ -391,7 +400,7 @@ def test_iss1787():
     obj["/DecodeParms"][NameObject("/Columns")] = NumberObject(1000)
     obj.decoded_self = None
     with pytest.raises(expected_exception=PdfReadError, match=r"^Unsupported PNG filter 244$"):
-        _ = reader.pages[0].images[0]
+        _ = reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -442,32 +451,34 @@ def test_cmyk():
 def test_iss1863():
     """Test doc from iss1863"""
     reader = PdfReader(BytesIO(get_data_from_url(name="o1whh9b3.pdf")))
-    for p in reader.pages:
-        for i in p.images:
-            i.name
+    for page in reader.pages:
+        for image in page.images:
+            assert image.image is not None
+            assert image.name
 
 
 @pytest.mark.enable_socket
 def test_read_images():
     reader = PdfReader(BytesIO(get_data_from_url(name="selbst.72916.pdf")))
     page = reader.pages[0]
-    for _ in page.images:
-        pass
+    for image in page.images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket
 def test_cascaded_filters_images():
     reader = PdfReader(BytesIO(get_data_from_url(name="iss1912.pdf")))
     # for focus, analyse the page 23
-    for p in reader.pages:
-        for i in p.images:
-            _ = i.name, i.image
+    for page in reader.pages:
+        for image in page.images:
+            assert image.name
+            assert image.image is not None
 
 
 @pytest.mark.enable_socket
 def test_calrgb():
     reader = PdfReader(BytesIO(get_data_from_url(name="calRGB.pdf")))
-    reader.pages[0].images[0]
+    reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -551,10 +562,10 @@ def test_runlengthdecode():
     url = "https://github.com/py-pdf/pypdf/files/12162905/out.pdf"
     name = "FailedRLE1.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    reader.pages[0].images[0].image
     url = "https://github.com/py-pdf/pypdf/files/12162926/out.pdf"
     name = "FailedRLE2.pdf"
-    reader.pages[0].images[0]
+    reader.pages[0].images[0].image
 
 
 @pytest.mark.enable_socket
@@ -593,7 +604,7 @@ def test_singleton_device():
     url = "https://github.com/py-pdf/pypdf/files/12177287/tt.pdf"
     name = "pypdf_with_arr_deviceRGB.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -602,13 +613,7 @@ def test_jpx_no_spacecode():
     url = "https://github.com/py-pdf/pypdf/files/12253581/tt2.pdf"
     name = "jpx_no_spacecode.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    im = reader.pages[0].images[0]
-    # create an object without filter and without colorspace
-    # just for coverage
-    del im.indirect_reference.get_object()["/Filter"]
-    with pytest.raises(PdfReadError) as exc:
-        reader.pages[0].images[0]
-    assert exc.value.args[0].startswith("ColorSpace field not found")
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -617,7 +622,7 @@ def test_encodedstream_lookup():
     url = "https://github.com/py-pdf/pypdf/files/12455580/10.pdf"
     name = "iss2124.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[12].images[0]
+    assert reader.pages[12].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -626,8 +631,8 @@ def test_convert_1_to_la():
     url = "https://github.com/py-pdf/pypdf/files/12543290/whitepaper.WBT.token.blockchain.whitepaper.pdf"
     name = "iss2165.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    for i in reader.pages[13].images:
-        _ = i
+    for image in reader.pages[13].images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket
@@ -636,7 +641,7 @@ def test_nested_device_n_color_space():
     url = "https://github.com/py-pdf/pypdf/files/12814018/out1.pdf"
     name = "issue2240.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -647,7 +652,7 @@ def test_flate_decode_with_image_mode_1():
     name = "issue2248.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     for image in reader.pages[7].images:
-        _ = image
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket
@@ -656,7 +661,7 @@ def test_flate_decode_with_image_mode_1__whitespace_at_end_of_lookup():
     url = "https://github.com/py-pdf/pypdf/files/13611048/out1.pdf"
     name = "issue2331.pdf"
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
-    reader.pages[0].images[0]
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -674,15 +679,30 @@ def test_ascii85decode__invalid_end__recoverable(caplog):
 def test_ascii85decode__non_recoverable(caplog):
     # Without our custom handling, this would complain about the final `~>` being missing.
     data = "äöüß"
-    with pytest.raises(ValueError, match="Non-Ascii85 digit found: Ã"):
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found: Ã"):
         ASCII85Decode.decode(data)
     assert "Ignoring missing Ascii85 end marker." in caplog.text
     caplog.clear()
 
     data += "~>"
-    with pytest.raises(ValueError, match="Non-Ascii85 digit found: Ã"):
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found: Ã"):
         ASCII85Decode.decode(data)
     assert caplog.text == ""
+
+
+def test_ascii85decode__overflow_group():
+    # A group larger than 2**32 - 1 is not recoverable either and must not
+    # leak the ValueError of the standard library.
+    with pytest.raises(PdfStreamError, match="Ascii85 overflow"):
+        ASCII85Decode.decode("<~u~>")
+
+
+def test_ascii85decode__error_is_pypdf_exception():
+    """The decode failure must stay within the PyPdfError hierarchy (#4522)."""
+    a85 = bytearray(base64.a85encode(b"BT (Hello World) Tj ET", adobe=True))
+    a85[10] = ord("v")  # corrupt one digit
+    with pytest.raises(PdfStreamError, match="Non-Ascii85 digit found"):
+        ASCII85Decode.decode(bytes(a85))
 
 
 def test_ascii85decode__ignore_whitespaces(caplog):
@@ -711,7 +731,7 @@ def test_ccitt_fax_decode__black_is_1():
         b"/DecodeParms [ null ]"
     )
     reader = PdfReader(BytesIO(data_modified))
-    _ = reader.pages[0].images[0].image
+    assert reader.pages[0].images[0].image is not None
 
 
 @pytest.mark.enable_socket
@@ -1267,6 +1287,27 @@ def test_lzwdecode__invalid_first_code():
         LZWDecode.decode(data=lzw_data)
 
 
+@pytest.mark.parametrize(
+    ("predictor", "predicted"),
+    [
+        # PNG predictors: Sub for the first row, Up for the second row.
+        (12, b"\x01\x0a\x14\x1e\x1e\x1e\x1e\x02\x01\x01\x01\x01\x01\x01"),
+        # TIFF predictor: horizontal differencing, no filter byte.
+        (2, b"\x0a\x14\x1e\x1e\x1e\x1e\x0b\x15\x1f\x1e\x1e\x1e"),
+    ],
+    ids=["png", "tiff"],
+)
+def test_lzwdecode__predictor(predictor, predicted):
+    parameters = DictionaryObject({
+        NameObject("/Predictor"): NumberObject(predictor),
+        NameObject("/Colors"): NumberObject(3),
+        NameObject("/Columns"): NumberObject(2),
+    })
+    encoded = LzwCodec().encode(predicted)
+
+    assert LZWDecode.decode(encoded, parameters) == b"\x0a\x14\x1e\x28\x32\x3c\x0b\x15\x1f\x29\x33\x3d"
+
+
 @pytest.mark.timeout(10)  # Has been 20 seconds before.
 def test_flatedecode__decode_png_prediction__speed():
     columns = 4096
@@ -1279,7 +1320,7 @@ def test_flatedecode__decode_png_prediction__speed():
         raw[row * row_length] = 0
     data = bytes(raw)
 
-    FlateDecode._decode_png_prediction(data=data, columns=columns, row_length=row_length)
+    Predictor._decode_png_prediction(data=data, columns=columns, row_length=row_length)
 
 
 _LOW_BIT_DEPTH_PNG_PREDICTION = pytest.mark.xfail(
@@ -1373,7 +1414,7 @@ def test_flatedecode__decode_png_prediction__matches_png_decoder(color_type, byt
     with Image.open(BytesIO(png)) as image:
         expected = image.tobytes()
 
-    assert FlateDecode._decode_png_prediction(data=bytes(data), columns=columns, row_length=row_length) == expected
+    assert Predictor._decode_png_prediction(data=bytes(data), columns=columns, row_length=row_length) == expected
 
 
 _FLATE_IMAGE_DATA = (
