@@ -667,13 +667,13 @@ class CCITTFaxDecode:
         img_size = len(data)
         # TIFF SHORT and LONG fields are unsigned (TIFF 6.0, §2); pack them with
         # unsigned codes so dimensions with the high bit set do not overflow.
-        tiff_header_struct = "<2sHLH" + "HHLL" * 8 + "H"
+        tiff_header_struct = "<2sHLH" + "HHLL" * 9 + "H"
         tiff_header = struct.pack(
             tiff_header_struct,
             b"II",  # Byte order indication: Little endian
             42,     # Version number (always 42)
             8,      # Offset to the first image file directory (IFD)
-            8,      # Number of tags in IFD
+            9,      # Number of tags in IFD
             256,    # ImageWidth, LONG, 1, width
             4,
             1,
@@ -708,6 +708,14 @@ class CCITTFaxDecode:
             4,
             1,
             img_size,
+            # T4Options for Group 3, T6Options for Group 4, LONG, 1, options.
+            # Bit 0 of T4Options flags the mixed one- and two-dimensional
+            # encoding of /K greater than zero (TIFF 6.0, §11). Readers assume
+            # purely one-dimensional data without it.
+            292 if params.group == 3 else 293,
+            4,
+            1,
+            1 if params.K > 0 else 0,
             0,      # last IFD
         )
 
