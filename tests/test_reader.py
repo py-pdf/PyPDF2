@@ -4216,14 +4216,17 @@ def test_reader_does_not_copy_the_stream() -> None:
     assert after - before < len(data) // 2
 
 
+_XREF_TABLE_PDF_BODY = (
+    b"%PDF-1.7\n"
+    b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+    b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n"
+)
+
+
 def _build_xref_table_pdf(entries: list[bytes], first: int = 0) -> bytes:
     """Build a one-page PDF whose xref table lists the given 20-byte entries."""
-    body = (
-        b"%PDF-1.7\n"
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n"
-    )
+    body = _XREF_TABLE_PDF_BODY
     return (
         body
         + b"xref\n%d %d\n" % (first, len(entries))
@@ -4232,9 +4235,10 @@ def _build_xref_table_pdf(entries: list[bytes], first: int = 0) -> bytes:
     )
 
 
-def _xref_entries(overrides: dict[int, bytes] | None = None) -> list[bytes]:
+def _create_xref_entries(overrides: dict[int, bytes] | None = None) -> list[bytes]:
     entries = {0: b"0000000000 65535 f \n"}
-    for number, offset in {1: 9, 2: 56, 3: 114}.items():
+    for number in (1, 2, 3):
+        offset = _XREF_TABLE_PDF_BODY.index(b"%d 0 obj" % number)
         entries[number] = b"%010d 00000 n \n" % offset
     entries.update(overrides or {})
     return [entries[number] for number in sorted(entries)]
@@ -4243,7 +4247,7 @@ def _xref_entries(overrides: dict[int, bytes] | None = None) -> list[bytes]:
 @pytest.mark.parametrize("strict", [False, True])
 def test_read_standard_xref_table__negative_offset(strict, caplog):
     """A negative offset in an xref entry must not leak a ValueError from a negative seek."""
-    entries = _xref_entries({2: b"-000003773 00000 n \n"})
+    entries = _create_xref_entries({2: b"-000003773 00000 n \n"})
     assert all(len(entry) == 20 for entry in entries)
     data = _build_xref_table_pdf(entries)
 
@@ -4251,7 +4255,7 @@ def test_read_standard_xref_table__negative_offset(strict, caplog):
     assert reader.xref[0][2] == data.index(b"2 0 obj")
     assert 2 not in {number for generation, table in reader.xref.items() if generation != 0 for number in table}
     assert len(reader.pages) == 1
-    assert "entry 2 in Xref table invalid but object found" in caplog.text
+    assert caplog.messages == ["entry 2 in Xref table invalid but object found"]
 
     writer = PdfWriter(BytesIO(data), incremental=True)
     assert len(writer.pages) == 1
@@ -4259,32 +4263,34 @@ def test_read_standard_xref_table__negative_offset(strict, caplog):
 
 def test_read_xref_table__rebuilt_while_fixing_the_xref_index(caplog):
     """Rebuilding the xref table while correcting a non-zero start index must stop the correction."""
-    entries = _xref_entries({1: b"0000000003 00000 n \n", 3: b"0000000114 00007 n \n"})
+    offset_of_page = _XREF_TABLE_PDF_BODY.index(b"3 0 obj")
+    entries = _create_xref_entries({1: b"0000000003 00000 n \n", 3: b"%010d 00007 n \n" % offset_of_page})
     assert all(len(entry) == 20 for entry in entries)
     data = _build_xref_table_pdf(entries, first=3)
 
     reader = PdfReader(BytesIO(data))
     assert len(reader.pages) == 1
-    assert "parsing for Object Streams" in caplog.text
+    assert caplog.messages == ["parsing for Object Streams"]
 
 
 def test_read_standard_xref_table__entry_pointing_to_no_object(caplog):
     """An xref entry that points to the wrong place is dropped, and the object is found again."""
-    entries = _xref_entries({2: b"0000000003 00000 n \n"})
+    entries = _create_xref_entries({2: b"0000000003 00000 n \n"})
     assert all(len(entry) == 20 for entry in entries)
     data = _build_xref_table_pdf(entries)
 
     reader = PdfReader(BytesIO(data))
-    assert "Ignoring wrong pointing object 2 0 (offset 3)" in caplog.text
+    assert caplog.messages == ["Ignoring wrong pointing object 2 0 (offset 3)"]
     assert 2 not in reader.xref[0]
     assert len(reader.pages) == 1
 
+
 def test_get_object__found_by_recovery_with_unknown_generation(caplog):
     """An object missing from the xref table is found by scanning, even for a generation the table lacks."""
-    data = _build_xref_table_pdf(_xref_entries({})) + b"4 5 obj\n(hello)\nendobj\n"
+    data = _build_xref_table_pdf(_create_xref_entries({})) + b"4 5 obj\n(hello)\nendobj\n"
 
     reader = PdfReader(BytesIO(data))
     assert 5 not in reader.xref
     assert reader.get_object(IndirectObject(4, 5, reader)) == "hello"
-    assert "Object 4 5 found" in caplog.text
+    assert caplog.messages == ["Object 4 5 found"]
     assert reader.xref[5][4] == data.index(b"4 5 obj")
