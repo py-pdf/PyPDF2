@@ -808,6 +808,22 @@ _FILTER_ABBREVIATIONS = {
 }
 
 
+def _expand_filter_names(filters: Any) -> tuple[Any, list[str]]:
+    """Return the filter names with abbreviations replaced by the full names, and the abbreviations found."""
+    if isinstance(filters, ArrayObject):
+        abbreviations = [name for name in filters if isinstance(name, str) and name in _FILTER_ABBREVIATIONS]
+        if not abbreviations:
+            return filters, []
+        return ArrayObject(
+            NameObject(_FILTER_ABBREVIATIONS[name]) if isinstance(name, str) and name in _FILTER_ABBREVIATIONS
+            else name
+            for name in filters
+        ), abbreviations
+    if isinstance(filters, str) and filters in _FILTER_ABBREVIATIONS:
+        return NameObject(_FILTER_ABBREVIATIONS[filters]), [filters]
+    return filters, []
+
+
 def _expand_filter_abbreviations(stream: StreamObject) -> StreamObject:
     """
     Return the stream, or a shallow copy of it whose filter names are not abbreviated.
@@ -824,19 +840,8 @@ def _expand_filter_abbreviations(stream: StreamObject) -> StreamObject:
     if (len(filters) if isinstance(filters, ArrayObject) else 1) > get_configuration().stream_filters_maximum_length:
         # Let decode_stream_data() raise the error without doing any work here.
         return stream
-    if isinstance(filters, ArrayObject):
-        abbreviations = [name for name in filters if isinstance(name, str) and name in _FILTER_ABBREVIATIONS]
-        if not abbreviations:
-            return stream
-        expanded: PdfObject = ArrayObject(
-            NameObject(_FILTER_ABBREVIATIONS[name]) if isinstance(name, str) and name in _FILTER_ABBREVIATIONS
-            else name
-            for name in filters
-        )
-    elif isinstance(filters, str) and filters in _FILTER_ABBREVIATIONS:
-        abbreviations = [filters]
-        expanded = NameObject(_FILTER_ABBREVIATIONS[filters])
-    else:
+    expanded, abbreviations = _expand_filter_names(filters)
+    if not abbreviations:
         return stream
     for name in abbreviations:
         logger_warning(

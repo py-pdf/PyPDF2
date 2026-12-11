@@ -27,6 +27,8 @@ from pypdf.generic import (
     NameObject,
     NullObject,
     NumberObject,
+    PdfObject,
+    StreamObject,
     TextStringObject,
 )
 from pypdf.generic._image_xobject import _handle_flate, _xobj_to_image
@@ -1341,3 +1343,79 @@ def test_image_file__width_height(directory: str, filename: str) -> None:
     assert image._image_data is not None  # Image loaded now.
 
     assert image.is_inline is ("inline" in filename)
+
+
+@pytest.mark.parametrize(
+    ("abbreviation", "color_space", "data", "expected_name", "expected_pixels"),
+    [
+        (
+            "/DCT",
+            NameObject("/DeviceRGB"),
+            "jpeg",
+            "Im0.jpg",
+            [(10, 20, 30), (10, 20, 30)],
+        ),
+        (
+            "/Fl",
+            ArrayObject([
+                NameObject("/Indexed"),
+                NameObject("/DeviceRGB"),
+                NumberObject(1),
+                ByteStringObject(b"\xff\x00\x00\x00\xff\x00"),
+            ]),
+            "indexed",
+            "Im0.png",
+            [(255, 0, 0), (0, 255, 0)],
+        ),
+    ],
+    ids=["dct", "flate-indexed"],
+)
+def test_images__filter_abbreviation_in_file(abbreviation, color_space, data, expected_name, expected_pixels, caplog):
+    """
+    An image XObject with an abbreviated filter name is extracted like one with the full name in non-strict mode.
+
+    This test is a regression test for issue #4371
+    """
+    full_name = {"/DCT": "/DCTDecode", "/Fl": "/FlateDecode"}[abbreviation]
+    if data == "jpeg":
+        jpeg = BytesIO()
+        Image.new("RGB", (8, 8), (10, 20, 30)).save(jpeg, format="JPEG", quality=100)
+        width, stream_data = 8, jpeg.getvalue()
+        filters: PdfObject = NameObject(full_name)
+    else:
+        width, stream_data = 2, zlib.compress(b"\x00\x01")
+        filters = ArrayObject([NameObject(full_name)])
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=72, height=72)
+    image = StreamObject()
+    image.update({
+        NameObject("/Type"): NameObject("/XObject"),
+        NameObject("/Subtype"): NameObject("/Image"),
+        NameObject("/Width"): NumberObject(width),
+        NameObject("/Height"): NumberObject(1 if data == "indexed" else 8),
+        NameObject("/ColorSpace"): color_space,
+        NameObject("/BitsPerComponent"): NumberObject(8),
+        NameObject("/Filter"): filters,
+    })
+    image._data = stream_data
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/Im0"): writer._add_object(image)})
+    })
+    content = DecodedStreamObject()
+    content.set_data(b"q 72 0 0 72 0 0 cm /Im0 Do Q")
+    page[NameObject("/Contents")] = writer._add_object(content)
+    output = BytesIO()
+    writer.write(output)
+    assert output.getvalue().count(full_name.encode()) == 1
+    # Padding keeps the xref offsets valid.
+    data_with_abbreviation = output.getvalue().replace(
+        full_name.encode(), abbreviation.encode().ljust(len(full_name))
+    )
+
+    extracted = PdfReader(BytesIO(data_with_abbreviation), strict=False).pages[0].images[0]
+    assert extracted.name == expected_name
+    rgb_image = extracted.image.convert("RGB")
+    assert [rgb_image.getpixel((0, 0)), rgb_image.getpixel((1, 0))] == expected_pixels
+    assert caplog.messages == [
+        f"Filter abbreviation {abbreviation} is only allowed for inline images, using {full_name}."
+    ]

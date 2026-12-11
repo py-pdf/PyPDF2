@@ -898,6 +898,11 @@ def _xobj_to_image(
 
     # Get filters
     filters = x_object.get(StreamAttributes.FILTER, NullObject()).get_object()
+    if getattr(x_object, "_accept_filter_abbreviations", False):
+        # get_data() above has already decoded the data with the full filter names.
+        from ..filters import _expand_filter_names  # noqa: PLC0415
+
+        filters, _ = _expand_filter_names(filters)
     # An empty array is a valid way of saying that no filter is applied: treat it
     # like a missing /Filter entry rather than raising IndexError on the lookup.
     last_filter = filters[-1] if filters and isinstance(filters, list) else filters
