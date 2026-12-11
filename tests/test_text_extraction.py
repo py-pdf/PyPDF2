@@ -716,6 +716,16 @@ def test_move_without_text_after_it_keeps_a_label_with_its_value() -> None:
             "x2",
             id="superscript-after-move-stays-on-same-line",
         ),
+        pytest.param(
+            b"BT /F1 12 Tf 40 700 Td (x) Tj 0 -4.9 Td /F1 6 Tf (2) Tj ET",
+            "x2",
+            id="subscript-smaller-than-one-em-stays-on-same-line",
+        ),
+        pytest.param(
+            b"BT /F1 11 Tf 40 700 Td (q) Tj 7.1 -2.3 Td /F1 6.6 Tf (z) Tj ET",
+            "qz",
+            id="subscript-keeps-move-time-space-width",
+        ),
     ],
 )
 def test_smaller_next_line_below_larger_font_breaks_line(content_stream: bytes, expected: str) -> None:
