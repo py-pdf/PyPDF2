@@ -2579,6 +2579,125 @@ def test_remove_text__font_filter_follows_the_graphics_state():
         assert heading in text
 
 
+def _build_writer_with_self_referencing_form() -> PdfWriter:
+    """A page whose form XObject lists itself in its own /Resources /XObject."""
+    def font(base_font: str) -> DictionaryObject:
+        return DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject(base_font),
+        })
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    helvetica = writer._add_object(font("/Helvetica"))
+    courier = writer._add_object(font("/Courier"))
+
+    form = DecodedStreamObject()
+    form.set_data(b"BT /F2 12 Tf 10 10 Td (formCourier) Tj ET")
+    form[NameObject("/Type")] = NameObject("/XObject")
+    form[NameObject("/Subtype")] = NameObject("/Form")
+    form[NameObject("/BBox")] = ArrayObject(
+        [NumberObject(0), NumberObject(0), NumberObject(200), NumberObject(200)]
+    )
+    form_reference = writer._add_object(form)
+    form[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F2"): courier}),
+        NameObject("/XObject"): DictionaryObject({NameObject("/Fm0"): form_reference}),
+    })
+
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): helvetica}),
+        NameObject("/XObject"): DictionaryObject({NameObject("/Fm0"): form_reference}),
+    })
+    contents = DecodedStreamObject()
+    contents.set_data(
+        b"BT /F1 12 Tf 10 100 Td (pageHelvetica) Tj ET\nq /Fm0 Do Q"
+    )
+    page[NameObject("/Contents")] = writer._add_object(contents)
+    return writer
+
+
+def test_remove_text__font_names_with_a_resource_cycle():
+    """A form XObject may name itself, so collecting font names has to stop."""
+    writer = _build_writer_with_self_referencing_form()
+    assert writer.pages[0].extract_text() == "pageHelvetica\nformCourier"
+
+    writer.remove_text(font_names=["Courier"])
+    text = writer.pages[0].extract_text()
+    assert "formCourier" not in text
+    assert "pageHelvetica" in text
+
+
+def test_remove_text__font_reachable_under_two_names():
+    """One font object named twice has to lose the text drawn under both names."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    helvetica = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    }))
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({
+            NameObject("/F1"): helvetica,
+            NameObject("/F2"): helvetica,
+        }),
+    })
+    contents = DecodedStreamObject()
+    contents.set_data(
+        b"BT /F1 12 Tf 10 100 Td (firstName) Tj ET\n"
+        b"BT /F2 12 Tf 10 50 Td (secondName) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(contents)
+    assert writer.pages[0].extract_text() == "firstName\nsecondName"
+
+    writer.remove_text(font_names=["Helvetica"])
+    assert writer.pages[0].extract_text() == ""
+
+
+@pytest.mark.timeout(5)  # Previously: 21 seconds
+def test_remove_text__font_names_in_a_chain_of_twice_named_forms():
+    """A form named twice is one object, so it must not be walked once per path to it."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    helvetica = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    }))
+
+    below = None
+    for _ in range(22):
+        form = DecodedStreamObject()
+        form.set_data(b"BT /F1 12 Tf 10 10 Td (formText) Tj ET")
+        form[NameObject("/Type")] = NameObject("/XObject")
+        form[NameObject("/Subtype")] = NameObject("/Form")
+        form[NameObject("/BBox")] = ArrayObject(
+            [NumberObject(0), NumberObject(0), NumberObject(200), NumberObject(200)]
+        )
+        children = DictionaryObject()
+        if below is not None:
+            children[NameObject("/A")] = below
+            children[NameObject("/B")] = below
+        form[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): helvetica}),
+            NameObject("/XObject"): children,
+        })
+        below = writer._add_object(form)
+
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/Fm0"): below}),
+    })
+    contents = DecodedStreamObject()
+    contents.set_data(b"q /Fm0 Do Q")
+    page[NameObject("/Contents")] = writer._add_object(contents)
+    assert "formText" in writer.pages[0].extract_text()
+
+    writer.remove_text(font_names=["Helvetica"])
+    assert "formText" not in writer.pages[0].extract_text()
+
+
 @pytest.mark.enable_socket
 def test_late_iss1654():
     url = "https://github.com/py-pdf/pypdf/files/10935632/bid1.pdf"

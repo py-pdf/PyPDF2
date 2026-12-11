@@ -2539,30 +2539,42 @@ class PdfWriter(PdfDocCommon):
                 # Recursively loop through page objects to gather font info
                 def get_font_info(
                     obj: Any,
+                    *,
                     font_info: dict[str, Any] | None = None,
-                    key: str | None = None
+                    key: str | None = None,
+                    visited: set[int] | None = None,
                 ) -> dict[str, Any]:
                     if font_info is None:
                         font_info = {}
+                    if visited is None:
+                        visited = set()
                     if isinstance(obj, IndirectObject):
                         obj = obj.get_object()
+                    if isinstance(obj, dict) and obj.get("/Type") == "/Font":
+                        font_name = obj.get("/BaseFont", "")
+                        # Normalize font names like "/RRXFFV+Palatino-Bold" to "Palatino-Bold"
+                        normalized_font_name = font_name.lstrip("/").split("+")[-1]
+                        if normalized_font_name not in font_info:
+                            font_info[normalized_font_name] = {
+                                "normalized_font_name": normalized_font_name,
+                                "resource_ids": [],
+                            }
+                        if key not in font_info[normalized_font_name]["resource_ids"]:
+                            font_info[normalized_font_name]["resource_ids"].append(key)
+                    # The name is read above, before the duplicate check, so that a font
+                    # reachable under several names still contributes all of them.
+                    reference = getattr(obj, "indirect_reference", None)
+                    if reference is not None:
+                        if reference.idnum in visited:
+                            # to prevent infinite looping
+                            return font_info
+                        visited.add(reference.idnum)
                     if isinstance(obj, dict):
-                        if obj.get("/Type") == "/Font":
-                            font_name = obj.get("/BaseFont", "")
-                            # Normalize font names like "/RRXFFV+Palatino-Bold" to "Palatino-Bold"
-                            normalized_font_name = font_name.lstrip("/").split("+")[-1]
-                            if normalized_font_name not in font_info:
-                                font_info[normalized_font_name] = {
-                                    "normalized_font_name": normalized_font_name,
-                                    "resource_ids": [],
-                                }
-                            if key not in font_info[normalized_font_name]["resource_ids"]:
-                                font_info[normalized_font_name]["resource_ids"].append(key)
                         for k in obj:
-                            font_info = get_font_info(obj[k], font_info, k)
+                            font_info = get_font_info(obj[k], font_info=font_info, key=k, visited=visited)
                     elif isinstance(obj, (list, ArrayObject)):
                         for child_obj in obj:
-                            font_info = get_font_info(child_obj, font_info)
+                            font_info = get_font_info(child_obj, font_info=font_info, visited=visited)
                     return font_info
 
                 # Add relevant resource names for removal
