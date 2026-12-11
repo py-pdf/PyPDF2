@@ -124,23 +124,68 @@ def extract_inline__ascii85_decode(stream: StreamType) -> bytes:
     return bytes(data_out)
 
 
+def _extract_inline__run_length_runs(stream: StreamType) -> bytes | None:
+    """
+    Read a RunLengthDecode stream by following its own run lengths.
+
+    RunLengthDecode data is self-delimiting (ISO 32000-2, 7.4.5): every run states
+    its length, so the EOD can be located without searching for a byte value of 128,
+    which marks the EOD in a length position only and is ordinary image data elsewhere.
+
+    Returns:
+        The image data if an EOD followed by the `EI` marker has been reached, with the
+        stream moved onto the marker. ``None`` otherwise, leaving the position undefined.
+    """
+    start_position = stream.tell()
+    data_out = bytearray()
+    window = b""
+    index = 0
+    while True:
+        # A run never spans more than its length byte plus 128 data bytes.
+        if len(window) - index < 129:
+            window = window[index:] + stream.read(BUFFER_SIZE)
+            index = 0
+        if index >= len(window):
+            # No EOD before the end of the stream.
+            return None
+        length = window[index]
+        if length == 128:  # EOD
+            data_out += b"\x80"
+            stream.seek(start_position + len(data_out), 0)
+            return bytes(data_out) if _check_end_image_marker(stream) else None
+        # A length below 128 is followed by length + 1 bytes to copy, a length
+        # above it by the single byte to repeat.
+        run_size = length + 2 if length < 128 else 2
+        run = window[index : index + run_size]
+        if len(run) != run_size:
+            # Truncated run.
+            return None
+        data_out += run
+        index += run_size
+
+
 def extract_inline__run_length_decode(stream: StreamType) -> bytes:
     """
     Extract RL (RunLengthDecode) stream from inline image.
     The stream will be moved onto the EI.
     """
+    start_position = stream.tell()
+    if (data := _extract_inline__run_length_runs(stream)) is not None:
+        return data
+    stream.seek(start_position, 0)
+
     data_out = bytearray()
-    # Read data until delimiter 128
+    # The data does not follow ISO 32000-2, 7.4.5, so fall back to searching for the
+    # first byte value of 128 and the `EI` marker.
     while True:
         data_buffered = stream.read(BUFFER_SIZE)
         if not data_buffered:
             raise PdfReadError("Unexpected end of stream.")
         pos_tok = data_buffered.find(b"\x80")
         if pos_tok >= 0:  # found
-            # Ideally, we could just use plain run-length decoding here, where 80_16 = 128_10
-            # marks the EOD. But there apparently are cases like in issue #3517, where we have
-            # an inline image with up to 51 EOD markers. In these cases, be resilient here and
-            # use the default `EI` marker detection instead. Please note that this fallback
+            # There apparently are cases like in issue #3517, where we have an inline image
+            # with up to 51 EOD markers. In these cases, be resilient here and use the
+            # default `EI` marker detection instead. Please note that this fallback
             # still omits special `EI` handling within the stream, but for now assume that having
             # both of these cases occur at the same time is very unlikely (and the image stream
             # is broken anyway).
