@@ -27,6 +27,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -34,7 +35,7 @@ from typing import Any, NamedTuple
 from .._codecs import encoding_dict_from_named_encoding
 from ..generic import DictionaryObject, TextStringObject
 from ..generic._font import Font, FontDescriptor
-from . import OrientationNotFoundError, crlf_space_check, get_display_str, get_text_operands, mult
+from . import OrientationNotFoundError, crlf_space_check, get_display_str, get_text_operands, mult, orient
 
 
 def _get_number_operand(operands: list[Any], index: int, default: float) -> float:
@@ -176,7 +177,14 @@ class TextExtraction:
             if operator == b"Tj" and self._pending_move is not None:
                 pending_move = self._pending_move
                 self._pending_move = None
-                self._post_process_text_operation(pending_move.str_widths, pending_move.font_state)
+                font_state = pending_move.font_state
+                threshold_font_size = font_state.font_size
+                if (
+                    0 < self.font_size < font_state.font_size
+                    and self._downward_move_span() >= self.font_size
+                ):
+                    threshold_font_size = self.font_size
+                self._post_process_text_operation(pending_move.str_widths, font_state, threshold_font_size)
             str_widths = handler(operands)
 
             # Post-process operations that affect text positioning. A move only matters once
@@ -205,6 +213,21 @@ class TextExtraction:
             self.process_operation(b"Tj", [" "])
         self._actual_str_size["str_widths"] = str_widths
 
+    def _downward_move_span(self) -> float:
+        """Return the downward distance from the previous text in text-space units, or 0.0."""
+        m_prev = mult(self.tm_prev, self.cm_prev)
+        m = mult(self.tm_matrix, self.cm_matrix)
+        scale_y = math.hypot(m[2], m[3])
+        if orient(m) in (0, 180):
+            delta = m[5] - m_prev[5]
+            is_downward = delta * m[3] < 0
+        else:
+            delta = m[4] - m_prev[4]
+            is_downward = delta * m[2] < 0
+        if not is_downward or scale_y == 0:
+            return 0.0
+        return abs(delta) / scale_y
+
     def _font_state(self) -> _FontState:
         """Return the font values the line and word-gap checks use for the current text."""
         if self._previous_synthetic_space_threshold is not None:
@@ -215,7 +238,12 @@ class TextExtraction:
             self.font_resource, self.font_size, synthetic_space_threshold, self._actual_str_size["str_height"]
         )
 
-    def _post_process_text_operation(self, str_widths: float, font_state: _FontState | None = None) -> None:
+    def _post_process_text_operation(
+        self,
+        str_widths: float,
+        font_state: _FontState | None = None,
+        threshold_font_size: float | None = None,
+    ) -> None:
         """Handle common post-processing for text positioning operations."""
         text_was_empty = self.text == ""
         if font_state is None:
@@ -235,6 +263,7 @@ class TextExtraction:
                 self.compute_str_widths(font_state.synthetic_space_threshold * font_state.font_size),
                 font_state.str_height,
                 self._line_span,
+                threshold_font_size=threshold_font_size,
             )
             if text_was_empty or self.text == "":
                 self.memo_cm = self.cm_matrix.copy()

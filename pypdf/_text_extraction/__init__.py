@@ -124,6 +124,7 @@ def crlf_space_check(  # noqa: PLR0913, PLR0917
     spacewidth: float,
     str_height: float,
     line_span: tuple[int, float, float] | None,
+    threshold_font_size: float | None = None,
 ) -> tuple[str, str, list[float], list[float], tuple[int, float, float] | None]:
     cm_prev = cmtm_prev[0]
     tm_prev = cmtm_prev[1]
@@ -168,7 +169,8 @@ def crlf_space_check(  # noqa: PLR0913, PLR0917
         distance = 0.0 if lower <= axis <= upper else min(abs(axis - lower), abs(axis - upper))
     # The last character of output + text, without copying both strings.
     last = (text or output)[-1:]
-    threshold = 0.8 * min(str_height * scale_prev_y, font_size * scale_y)
+    line_font_size = font_size if threshold_font_size is None else threshold_font_size
+    threshold = 0.8 * min(str_height * scale_prev_y, line_font_size * scale_y)
     if distance > threshold:
         if last not in ("", "\n"):
             output += text + "\n"
