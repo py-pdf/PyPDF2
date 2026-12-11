@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.standardGlyphOrder import standardGlyphOrder
 
 from pypdf import PdfReader, PdfWriter
 from pypdf._cmap import (
@@ -22,6 +23,7 @@ from pypdf._cmap import (
     prepare_cm,
 )
 from pypdf._codecs import charset_encoding
+from pypdf.constants import FontFlags
 from pypdf.errors import LimitReachedError
 from pypdf.generic import (
     ArrayObject,
@@ -1309,6 +1311,36 @@ def test__derive_encoding_from_truetype_font_file(caplog: pytest.LogCaptureFixtu
     pytest.importorskip("fontTools", reason="Requires fontTools")
     font_data = reader.pages[0]["/Resources"]["/Font"]["/F1"]["/FontDescriptor"]["/FontFile2"].get_data()
     crippled_font_data = BytesIO()
+    expected_encoding = {
+        32: " ",
+        37: "%",
+        38: "Ā",
+        39: "'",
+        44: ",",
+        58: ":",
+        78: "N",
+        97: "a",
+        98: "b",
+        99: "c",
+        100: "d",
+        101: "e",
+        108: "l",
+        109: "m",
+        111: "o",
+        114: "r",
+        116: "t",
+        117: "u",
+        147: "“",
+        148: "”",
+        192: "À",
+        202: "Ê",
+        231: "ç",
+        232: "è",
+        233: "é",
+        235: "ë",
+        244: "ô",
+        249: "ù",
+    }
     with TTFont(BytesIO(font_data)) as tt_font_object:
         # We have two pathways in _derive_encoding_from_truetype_font_file(), one for
         # a Windows Symbolic (3, 0) CMap, and one for a Mac Roman (1, 0) CMap. We first
@@ -1317,6 +1349,7 @@ def test__derive_encoding_from_truetype_font_file(caplog: pytest.LogCaptureFixtu
         cmap_table = tt_font_object["cmap"]
         embedded_encoding = _derive_encoding_from_truetype_font_file(font_data)
         assert "Ā" in embedded_encoding.values()
+        assert embedded_encoding == expected_encoding
 
         # Test that we only match glyph names from the Adobe Glyph List
         win_sym = cmap_table.getcmap(3, 0)
@@ -1332,6 +1365,9 @@ def test__derive_encoding_from_truetype_font_file(caplog: pytest.LogCaptureFixtu
         crippled_font_data.seek(0)
         embedded_encoding = _derive_encoding_from_truetype_font_file(crippled_font_data.read())
         assert "Ā" not in embedded_encoding.values()
+        del expected_encoding[37]
+        del expected_encoding[38]
+        assert embedded_encoding == expected_encoding
 
         # Test absent Mac Roman table
         crippled_font_data.seek(0)
@@ -1347,3 +1383,112 @@ def test__derive_encoding_from_truetype_font_file(caplog: pytest.LogCaptureFixtu
         crippled_font_data_value = crippled_font_data.getvalue()
         garbage_bytes = b"CORRUPT_HEADER!!" + crippled_font_data_value[16:]
         _derive_encoding_from_truetype_font_file(garbage_bytes)
+
+
+def _build_symbolic_truetype_font(
+    subtables: list[tuple[int, int, dict[int, str]]],
+    glyph_order: list[str],
+) -> bytes:
+    """Build a TrueType font with a post 3.0 table and the given cmap subtables.
+
+    Each subtable is a tuple of platform ID, encoding ID and a mapping of character code to
+    glyph name. The result carries no glyph names in its post table, like the subset fonts
+    that store symbolic text without /Encoding and /ToUnicode.
+    """
+    from fontTools.fontBuilder import FontBuilder  # noqa: PLC0415
+    from fontTools.ttLib.tables._c_m_a_p import CmapSubtable  # noqa: PLC0415
+    from fontTools.ttLib.tables._g_l_y_f import Glyph  # noqa: PLC0415
+
+    font_builder = FontBuilder(unitsPerEm=1000, isTTF=True)
+    font_builder.setupGlyphOrder(glyph_order)
+    font_builder.setupGlyf({glyph_name: Glyph() for glyph_name in glyph_order})
+    font_builder.setupHorizontalMetrics(dict.fromkeys(glyph_order, (500, 0)))
+    font_builder.setupHorizontalHeader(ascent=800, descent=-200)
+    font_builder.setupCharacterMap({0x41: glyph_order[1]})
+    font_builder.setupNameTable({"familyName": "OrderTest", "styleName": "Regular"})
+    font_builder.setupOS2()
+    font_builder.setupPost(keepGlyphNames=False)
+    cmap_table = font_builder.font["cmap"]
+    cmap_table.tables = []
+    for platform_id, encoding_id, code_to_glyph_name in subtables:
+        subtable = CmapSubtable.newSubtable(6)
+        subtable.platformID, subtable.platEncID, subtable.language = platform_id, encoding_id, 0
+        subtable.cmap = dict(code_to_glyph_name)
+        cmap_table.tables.append(subtable)
+    buffer = BytesIO()
+    font_builder.save(buffer)
+    return buffer.getvalue()
+
+
+def test__derive_encoding_from_truetype_font_file__standard_macintosh_glyph_order() -> None:
+    """Check that a (1, 0) CMap in standard Macintosh glyph order is read as Mac OS Roman.
+
+    ISO 32000-2:2020, 9.6.5.4 lets a conforming reader supply a mapping of its own for
+    character codes that the font neither names nor maps. Reading them as Mac OS Roman is
+    the reading of such a font: code 0x8E selects the glyph that the standard Macintosh
+    glyph order puts at the position of "é".
+    """
+    font_data = _build_symbolic_truetype_font(
+        [(1, 0, {0x41: "A", 0x80: "Adieresis", 0x8E: "eacute", 0xD5: "quoteright"})],
+        list(standardGlyphOrder),
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {
+        0x41: "A", 0x80: "Ä", 0x8E: "é", 0xD5: "’",
+    }
+
+
+def test__derive_encoding_from_truetype_font_file__renumbered_glyphs_keep_previous_reading() -> None:
+    """Check that a (1, 0) CMap with renumbered glyphs is not overwritten with Mac OS Roman.
+
+    Subset fonts renumber their glyphs, so a byte code no longer points at the glyph that the
+    standard Macintosh glyph order assigns to that Mac OS Roman character. Such codes then keep
+    the reading they had before: 0xFC is "¸" in Mac OS Roman, and 0xDF is "ß", but neither
+    should be added to the encoding.
+    """
+    glyph_order = [".notdef"] + [f"glyph{index:05d}" for index in range(1, 40)]
+    font_data = _build_symbolic_truetype_font(
+        [(1, 0, {0x41: "glyph00001", 0xDF: "glyph00002", 0xFC: "glyph00003"})],
+        glyph_order,
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {}
+
+    # The codes keep the reading they had before: StandardEncoding maps them to "ü" and "ß".
+    font_file = DecodedStreamObject()
+    font_file.set_data(font_data)
+    font_descriptor = FontDescriptor(flags=FontFlags.SYMBOLIC, font_file=font_file)
+    font = DictionaryObject({NameObject("/Subtype"): NameObject("/TrueType")})
+    encoding, _ = get_encoding(font, "TrueType", font_descriptor)
+    assert encoding.get(0xFC) is None
+    assert encoding.get(0xDF) is None
+
+
+def test__derive_encoding_from_truetype_font_file__renumbered_glyphs_windows_symbol() -> None:
+    """Check that a (3, 0) CMap with renumbered glyphs is read as WinAnsi, not as Mac OS Roman.
+
+    PDFBOX-921 is such a file: a postal label whose font uses WinAnsi byte values in both a
+    (1, 0) and a mirrored (3, 0) CMap while its glyph order is not the Macintosh one. Reading
+    0xC7 as Mac OS Roman would give "«" instead of "Ç".
+    """
+    glyph_order = [".notdef"] + [f"glyph{index:05d}" for index in range(1, 40)]
+    font_data = _build_symbolic_truetype_font(
+        [(3, 0, {0xF0C7: "glyph00001", 0xF0FC: "glyph00002"})],
+        glyph_order,
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {0xC7: "Ç", 0xFC: "ü"}
+
+
+def test__derive_encoding_from_truetype_font_file__windows_symbol_macintosh_glyph_order() -> None:
+    """Check that a (3, 0) CMap of a font in standard Macintosh order is read as Mac OS Roman.
+
+    pdf.js issue 2017 has this shape: the (3, 0) CMap mirrors the (1, 0) one, the font carries
+    no glyph names, and both maps follow the standard Macintosh glyph order, so 0xF0C7 has to
+    be read as "«".
+    """
+    font_data = _build_symbolic_truetype_font(
+        [
+            (1, 0, {0xC7: "guillemotleft"}),
+            (3, 0, {0xF0C7: "guillemotleft"}),
+        ],
+        list(standardGlyphOrder),
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {0xC7: "«"}

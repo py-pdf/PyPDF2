@@ -565,15 +565,10 @@ def _parse_encoding_from_embedded_font(
     return cached.embedded_font_encoding
 
 
-def _glyph_name_to_unicode(glyph_name: str, is_ttf: bool = False) -> str | None:
+def _glyph_name_to_unicode(glyph_name: str) -> str | None:
     try:
         return adobe_glyphs[glyph_name]
     except KeyError:
-        if is_ttf:
-            # Don't resolve glyph names from TrueType Fonts if we can't find them in the
-            # Adobe Glyph list. We'll fall back to WinAnsiEncoding or MacRomanEncoding
-            # elsewhere in that case.
-            return None
         if glyph_name.startswith("/uni"):
             code_point = glyph_name[4:]
         elif glyph_name.startswith("/u"):
@@ -682,22 +677,58 @@ def load_fonttools_table(table_name: str, is_critical: bool, tt_font_object: "TT
     return table
 
 
-def _resolve_ttf_char_code(char_code: int, glyph_name: str, encoding: str) -> str | None:
+def _resolve_ttf_char_code(char_code: int, glyph_name: str, encoding: str | None) -> str | None:
     """
     Resolve a single-byte TrueType character code and glyph name to a Unicode character.
-    Uses ``encoding`` as a fallback.
+    Uses ``encoding`` as a fallback. Passing ``None`` means that the byte value carries no
+    known meaning for this font, so only the glyph name is used.
     """
     # No need to check whether glyph_name isn't empty or ".notdef, because a fontTools
     # cmap (from which we derive glyph_name) will not return a character code for a
     # .notdef glyph, and it will generate a glyph name for an unnamed glyph.
     if char_code >= 256:
         return None
-    if (unipoint := _glyph_name_to_unicode(f"/{glyph_name}", is_ttf=True)):
+    if (unipoint := adobe_glyphs.get(f"/{glyph_name}")):
         return unipoint
+    if encoding is None:
+        return None
     try:
         return bytes([char_code]).decode(encoding)
     except UnicodeDecodeError:
         return None
+
+
+def _has_standard_macintosh_glyph_order(
+    tt_font_object: "TTFont", mac_roman_cmap: "DefaultTable"
+) -> bool:
+    """Check whether the glyphs of the Macintosh (1, 0) subtable follow the standard Macintosh glyph order.
+
+    A symbolic TrueType font without /Encoding and /ToUnicode can store its characters as
+    Mac OS Roman byte values or as Windows ANSI ones, and its glyph names need not identify
+    them - a post table of version 3.0 carries no names at all. Reading such codes as Mac
+    Roman is only safe if every code selects the glyph that the standard Macintosh glyph
+    order assigns to that Mac Roman character. Subset fonts renumber their glyphs, and there
+    the codes have to keep the reading they had before.
+    """
+    from fontTools.ttLib.standardGlyphOrder import standardGlyphOrder  # noqa: PLC0415
+
+    glyph_order = tt_font_object.getGlyphOrder()
+    gid_by_glyph_name = {glyph_name: gid for gid, glyph_name in enumerate(glyph_order)}
+    has_code = False
+    for char_code, glyph_name in mac_roman_cmap.cmap.items():
+        if char_code >= 256:
+            continue
+        has_code = True
+        gid = gid_by_glyph_name.get(glyph_name)
+        if gid is None or gid >= len(standardGlyphOrder):
+            return False
+        try:
+            mac_roman_char = bytes([char_code]).decode("mac_roman")
+        except UnicodeDecodeError:  # pragma: no cover
+            return False
+        if adobe_glyphs.get(f"/{standardGlyphOrder[gid]}") != mac_roman_char:
+            return False
+    return has_code
 
 
 def _derive_encoding_from_truetype_font_file(font_data: bytes) -> dict[int, str]:
@@ -712,22 +743,35 @@ def _derive_encoding_from_truetype_font_file(font_data: bytes) -> dict[int, str]
             if not cmap_table:
                 return embedded_font_encoding
 
+            # A symbolic font without /Encoding and /ToUnicode can store its characters as Mac OS
+            # Roman or as Windows ANSI byte values, and only the glyph order of the font tells
+            # which one it is - a post table of version 3.0 carries no glyph names at all.
+            mac_roman_cmap = cmap_table.getcmap(1, 0)
+            uses_mac_roman = mac_roman_cmap is not None and _has_standard_macintosh_glyph_order(
+                tt_font_object, mac_roman_cmap
+            )
+
             # Microsoft Symbol (3, 0): Table keys can exist in four different ranges: 0x0000..0x00FF,
             # 0xF000..0xF0FF, 0xF100..0xF1FF and 0xF200..0xF2FF. They need to be normalized to 0x00..0xFF.
+            fallback_encoding: str | None = "mac_roman" if uses_mac_roman else "cp1252"
             if win_sym := cmap_table.getcmap(3, 0):
                 for raw_code, glyph_name in win_sym.cmap.items():
                     char_code = raw_code & 0x00FF if (raw_code >> 8) in (0xF0, 0xF1, 0xF2) else raw_code
-                    if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, "cp1252")):
+                    if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, fallback_encoding)):
                         embedded_font_encoding[char_code] = unipoint
                 if embedded_font_encoding:
                     return embedded_font_encoding
 
-            # Macintosh Roman (1, 0): Table keys are direct 0..255 byte codes
-            if not (mac_roman := cmap_table.getcmap(1, 0)):
+            # Macintosh Roman (1, 0): Table keys are direct 0..255 byte codes. Unless the glyph order
+            # is the standard Macintosh one, these codes are not known to be Mac OS Roman byte values
+            # - the font may just as well store Windows ANSI ones here - so they keep their previous
+            # reading instead of being overwritten.
+            if not mac_roman_cmap:
                 return embedded_font_encoding
 
-            for char_code, glyph_name in mac_roman.cmap.items():
-                if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, "mac_roman")):
+            fallback_encoding = "mac_roman" if uses_mac_roman else None
+            for char_code, glyph_name in mac_roman_cmap.cmap.items():
+                if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, fallback_encoding)):
                     embedded_font_encoding[char_code] = unipoint
             return embedded_font_encoding
 
