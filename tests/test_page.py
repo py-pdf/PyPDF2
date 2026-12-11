@@ -2792,3 +2792,32 @@ def test_delete_page__unusual_sibling_before_parent(sibling):
     del reader.pages[2]
 
     assert [int(page.mediabox.width) for page in reader.pages] == [300, 100]
+
+
+def test_add_transformation__content_is_not_parsed():
+    """The transformation is put in front of the content, which is neither parsed nor written again."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(100, 100)
+    content = DecodedStreamObject()
+    content.set_data(b"BT  /F1 12 Tf   (a)Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(content)
+
+    with mock.patch.object(ContentStream, "_parse_content_stream", side_effect=AssertionError("parsed")):
+        page.add_transformation((2, 0, 0, 2, 5, 6))
+
+    assert page.get_contents().get_data() == b"q\n2 0.0 0.0 2 5 6 cm\nBT  /F1 12 Tf   (a)Tj ET\nQ\n"
+
+
+def test_add_transformation__parsed_content():
+    """A content stream whose operations were parsed gets the transformation as an operation."""
+    stream = ContentStream(None, None)
+    stream.set_data(b"0 0 10 10 re f")
+    assert stream.operations
+
+    result = PageObject._add_transformation_matrix(stream, None, (1, 0, 0, 1, 3, 4))
+
+    assert result is stream
+    operands, operator = result.operations[0]
+    assert operator == b"cm"
+    assert [float(operand) for operand in operands] == [1, 0, 0, 1, 3, 4]
+    assert result.operations[1][1] == b"re"

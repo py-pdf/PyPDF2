@@ -18,6 +18,7 @@ from pypdf._page_labels import (
     nums_insert,
     nums_next,
 )
+from pypdf.constants import PageLabelStyle
 from pypdf.generic import (
     ArrayObject,
     DictionaryObject,
@@ -96,6 +97,25 @@ def test_number2uppercase_letter__repeats_the_same_letter(number, expected):
 def test_number2uppercase_letter():
     with pytest.raises(ValueError, match=r"^Expecting a positive number\.$"):
         number2uppercase_letter(-1)
+
+
+def test_index2labels__kid_leaf_missing_nums(caplog: pytest.LogCaptureFixture) -> None:
+    writer = PdfWriter()
+    for _ in range(3):
+        writer.add_blank_page(72, 72)
+    kid = DictionaryObject(
+        {
+            NameObject("/Limits"): ArrayObject([NumberObject(0), NumberObject(2)]),
+        }
+    )
+    writer.root_object[NameObject("/PageLabels")] = writer._add_object(
+        DictionaryObject({NameObject("/Kids"): ArrayObject([writer._add_object(kid)])})
+    )
+    buf = BytesIO()
+    writer.write(buf)
+    reader = PdfReader(BytesIO(buf.getvalue()))
+    assert index2labels(reader, 3) == ["1", "2", "3"]
+    assert caplog.messages == ["Page label numbers are not an array: None"]
 
 
 def test_get_label_from_nums__letter_style_past_z():
@@ -811,6 +831,63 @@ def _build_kid_with(*, first, last, key, value) -> DictionaryObject:
 
 def _build_kids_tree(*kids: PdfObject) -> DictionaryObject:
     return DictionaryObject({NameObject("/Kids"): ArrayObject(kids)})
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["single-level", "nested"])
+def test_set_page_label__kids_tree(nested: bool) -> None:
+    source = PdfWriter()
+    for _ in range(6):
+        source.add_blank_page(width=72, height=72)
+
+    first = _build_kid(first=0, last=0, nums=[0, _build_label(style="/r")])
+    first[NameObject("/Nums")] = source._add_object(first["/Nums"])
+    middle = _build_kid(
+        first=2, last=3, nums=[2, _build_label(style="/D", prefix="Body-"), 3, _build_label(style="/R")]
+    )
+    last = _build_kid(first=4, last=4, nums=[4, _build_label(style="/A", prefix="App-", start=3)])
+    kids = [source._add_object(kid) for kid in (first, middle, last)]
+    if nested:
+        kids[:2] = [source._add_object(_build_kid(first=0, last=3, kids=kids[:2]))]
+    source.root_object[NameObject("/PageLabels")] = source._add_object(
+        DictionaryObject({NameObject("/Kids"): source._add_object(ArrayObject(kids))})
+    )
+    stream = BytesIO()
+    source.write(stream)
+    reader = PdfReader(stream)
+    assert reader.page_labels == ["i", "ii", "Body-1", "I", "App-C", "App-D"]
+
+    writer = PdfWriter(clone_from=reader)
+    writer.set_page_label(2, 3, PageLabelStyle.DECIMAL, start=10)
+    edited = BytesIO()
+    writer.write(edited)
+    result = PdfReader(edited)
+
+    assert result.page_labels == ["i", "ii", "10", "11", "App-C", "App-D"]
+    page_labels = result.root_object["/PageLabels"]
+    assert isinstance(page_labels, DictionaryObject)
+    assert "/Nums" in page_labels
+    assert "/Kids" not in page_labels
+
+
+def test_set_page_label__cyclic_kids_tree() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    kids = ArrayObject()
+    labels = DictionaryObject({NameObject("/Kids"): kids})
+    labels_ref = writer._add_object(labels)
+    kids.append(labels_ref)
+    writer.root_object[NameObject("/PageLabels")] = labels_ref
+
+    writer.set_page_label(0, 0, PageLabelStyle.DECIMAL)
+
+    stream = BytesIO()
+    writer.write(stream)
+    result = PdfReader(stream)
+    assert result.page_labels == ["1"]
+    page_labels = result.root_object["/PageLabels"]
+    assert isinstance(page_labels, DictionaryObject)
+    assert "/Nums" in page_labels
+    assert "/Kids" not in page_labels
 
 
 _DECIMAL_KID = _build_kid(first=0, last=30, nums=[0, _build_label(style="/D")])

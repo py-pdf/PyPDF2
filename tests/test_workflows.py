@@ -8,7 +8,6 @@ import binascii
 import platform
 import sys
 from io import BytesIO
-from pathlib import Path
 from re import findall
 
 import pytest
@@ -666,57 +665,35 @@ def test_merge_output(caplog):
         ("https://arxiv.org/pdf/2201.00214.pdf", "2201.00214.pdf"),
     ],
 )
-def test_image_extraction(url, name):
+def test_image_extraction(url, name, tmp_path):
     data = BytesIO(get_data_from_url(url=url, name=name))
     reader = PdfReader(data)
-
-    images_extracted = []
-    root = Path("extracted-images")
-    if not root.exists():
-        root.mkdir()
+    target_directory = tmp_path
+    # Uncomment for manual inspection:
+    # target_directory = PROJECT_ROOT / "extracted-images"
+    # target_directory.mkdir(exist_ok=True)
 
     with PILContext():
         for page in reader.pages:
             for image in page.images:
-                filename = root / image.name
-                with open(filename, "wb") as img:
-                    img.write(image.data)
-                images_extracted.append(filename)
-
-    # Cleanup
-    do_cleanup = True  # set this to False for manual inspection
-    if do_cleanup:
-        for filepath in images_extracted:
-            if Path(filepath).exists():
-                Path(filepath).unlink()
+                (target_directory / image.name).write_bytes(image.data)
 
 
 @pytest.mark.enable_socket
-def test_image_extraction_strict():
+def test_image_extraction_strict(tmp_path):
     # Emits log messages
     url = "https://github.com/user-attachments/files/18381687/tika-914102.pdf"
     name = "tika-914102.pdf"
     data = BytesIO(get_data_from_url(url=url, name=name))
     reader = PdfReader(data, strict=True)
-
-    images_extracted = []
-    root = Path("extracted-images")
-    if not root.exists():
-        root.mkdir()
+    target_directory = tmp_path
+    # Uncomment for manual inspection:
+    # target_directory = PROJECT_ROOT / "extracted-images"
+    # target_directory.mkdir(exist_ok=True)
 
     for page in reader.pages:
         for image in page.images:
-            filename = root / image.name
-            with open(filename, "wb") as fp:
-                fp.write(image.data)
-            images_extracted.append(filename)
-
-    # Cleanup
-    do_cleanup = True  # set this to False for manual inspection
-    if do_cleanup:
-        for filepath in images_extracted:
-            if Path(filepath).exists():
-                Path(filepath).unlink()
+            (target_directory / image.name).write_bytes(image.data)
 
 
 @pytest.mark.enable_socket
@@ -729,28 +706,17 @@ def test_image_extraction_strict():
         ),
     ],
 )
-def test_image_extraction2(url, name):
+def test_image_extraction2(url, name, tmp_path):
     data = BytesIO(get_data_from_url(url=url, name=name))
     reader = PdfReader(data)
-
-    images_extracted = []
-    root = Path("extracted-images")
-    if not root.exists():
-        root.mkdir()
+    target_directory = tmp_path
+    # Uncomment for manual inspection:
+    # target_directory = PROJECT_ROOT / "extracted-images"
+    # target_directory.mkdir(exist_ok=True)
 
     for page in reader.pages:
         for image in page.images:
-            filename = root / image.name
-            with open(filename, "wb") as img:
-                img.write(image.data)
-            images_extracted.append(filename)
-
-    # Cleanup
-    do_cleanup = True  # set this to False for manual inspection
-    if do_cleanup:
-        for filepath in images_extracted:
-            if Path(filepath).exists():
-                Path(filepath).unlink()
+            (target_directory / image.name).write_bytes(image.data)
 
 
 @pytest.mark.enable_socket
@@ -1003,15 +969,15 @@ def test_replace_image(tmp_path, monkeypatch):
     # extra tests for coverage
     with pytest.raises(TypeError) as exc:
         reader.pages[0].images[0].replace(img)
-    assert exc.value.args[0] == "Cannot update an image not belonging to a PdfWriter."
+    assert exc.value.args[0] == "Cannot replace an image not belonging to a PdfWriter."
     i = writer.pages[0].images[0]
     with pytest.raises(TypeError) as exc:
         i.replace(reader.pages[0].images[0])  # missing .image
     assert exc.value.args[0] == "new_image shall be a PIL Image"
-    i.indirect_reference = None  # to behave like an inline image
+    i._indirect_reference = None  # to behave like an inline image
     with pytest.raises(TypeError) as exc:
         i.replace(reader.pages[0].images[0].image)
-    assert exc.value.args[0] == "Cannot update an inline image."
+    assert exc.value.args[0] == "Cannot replace an inline image."
 
     import pypdf  # noqa: PLC0415
 
@@ -1047,7 +1013,7 @@ def test_inline_images():
 
     with pytest.raises(TypeError) as exc:
         reader.pages[0].images[0].replace(img_ref)
-    assert exc.value.args[0] == "Cannot update an inline image."
+    assert exc.value.args[0] == "Cannot replace an inline image."
 
     _a = {}
     for x, y in reader.pages[2].images[0:-2].items():
@@ -1059,6 +1025,8 @@ def test_inline_images():
     name = "iss2598c.pdf"  # test data also used in test_images.py/test_inline_image_extraction()
     reader = PdfReader(BytesIO(get_data_from_url(url=url, name=name)))
     assert len(reader.pages[0].images) == 3
+    for image in reader.pages[0].images:
+        assert image.image is not None
 
 
 @pytest.mark.enable_socket

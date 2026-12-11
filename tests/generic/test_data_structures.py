@@ -648,6 +648,17 @@ def test_content_stream__parse_content_stream__simple_tokens(data: bytes, caplog
     assert caplog.text == warnings
 
 
+def test_content_stream__bi_with_preceding_operands() -> None:
+    content_stream = ContentStream(stream=None, pdf=None)
+    with pytest.raises(
+        PdfReadError,
+        match=r"^Inline image operator BI must not be preceded by operands\.$",
+    ):
+        content_stream._parse_content_stream(
+            BytesIO(b"0 BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI")
+        )
+
+
 def test_content_stream__parse_content_stream__simple_tokens_without_read_object() -> None:
     """
     Numbers, names and operators of a content stream are parsed without the generic object parser.

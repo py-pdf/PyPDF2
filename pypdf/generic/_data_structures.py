@@ -1153,6 +1153,11 @@ def _iter_name_tree(
 
     The nodes are not checked: a node can be any object, and a /Kids entry
     that is not an array is ignored here, so that callers can report both.
+
+    The tree may share arrays between nodes. A /Kids array shared by several
+    nodes is only walked once, and a leaf whose /Names array was already
+    yielded with another leaf is skipped. So the work is linear in the number
+    of distinct nodes and arrays.
     """
     # A depth-first walk in pre-order: a node comes before its kids, and all nodes
     # below a kid come before the next kid, so the leaves come in key order.
@@ -1174,11 +1179,18 @@ def _iter_name_tree(
                 on_revisit()
             continue
         visited.add(id(node))
-        yield node, depth
         if not isinstance(node, DictionaryObject):
+            yield node, depth
             continue
+        names = node.get("/Names", NullObject()).get_object()
+        if not isinstance(names, ArrayObject):
+            yield node, depth
+        elif id(names) not in visited:
+            visited.add(id(names))
+            yield node, depth
         kids = node.get("/Kids", NullObject()).get_object()
-        if isinstance(kids, ArrayObject):
+        if isinstance(kids, ArrayObject) and id(kids) not in visited:
+            visited.add(id(kids))
             levels.append(iter(kids))
 
 
@@ -1187,7 +1199,8 @@ def _flatten_name_tree(tree: DictionaryObject, *, maximum_entries: int | None = 
     Turn a name tree into a single node holding all its names, in place.
 
     A node holds either /Kids or /Names (ISO 32000-2, 7.9.6), so a name added
-    next to /Kids would be ignored by readers.
+    next to /Kids would be ignored by readers. A /Names array shared by several
+    nodes is only copied once.
 
     Args:
         tree: The name tree root to flatten.
@@ -1695,7 +1708,10 @@ class ContentStream(DecodedStreamObject):
                 if operator == b"BI":
                     # begin inline image - a completely different parsing
                     # mechanism is required, of course... thanks buddy...
-                    assert operands == []
+                    if operands:
+                        raise PdfReadError(
+                            "Inline image operator BI must not be preceded by operands."
+                        )
                     self._check_limits(parsing_budget=parsing_budget, token_decrement=2)
 
                     from ._image_inline import read_inline_image  # noqa: PLC0415
