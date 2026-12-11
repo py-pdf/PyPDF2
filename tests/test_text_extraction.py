@@ -30,6 +30,7 @@ from pypdf.generic import (
     ContentStream,
     DecodedStreamObject,
     DictionaryObject,
+    IndirectObject,
     NameObject,
     NullObject,
     NumberObject,
@@ -1286,6 +1287,33 @@ def test_create_fonts__malformed_font_resource() -> None:
     assert list(fonts) == ["/F1"]
     assert fonts["/F1"].name == "Unknown"
     assert "Crazy Ones" in page.extract_text(extraction_mode="layout")
+
+
+@pytest.mark.parametrize(
+    ("extraction_mode", "expected"),
+    [
+        pytest.param("plain", "\ufffd\ufffd", id="plain"),
+        pytest.param("layout", "", id="layout"),
+    ],
+)
+def test_extract_text__unresolvable_font_on_unattached_page(extraction_mode, expected) -> None:
+    """
+    Both modes extract a page without a document whose font cannot be resolved.
+
+    ISO 32000-2, 7.3.10: a reference to an undefined object is treated as a
+    reference to the null object, not as an error. The page here belongs to
+    no document, so its /F1 reference has nothing to resolve against, and /F1
+    is used as an unknown font.
+    """
+    page = PageObject.create_blank_page(width=200, height=200)
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): IndirectObject(5, 0, None)})
+    })
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 10 10 Td (Hi) Tj ET")
+    page[NameObject("/Contents")] = content
+
+    assert page.extract_text(extraction_mode=extraction_mode) == expected
 
 
 @pytest.mark.parametrize(

@@ -144,7 +144,8 @@ def _create_fonts(font_resources: DictionaryObject) -> dict[str, Font]:
     Create a Font for every entry of a /Font resource dictionary.
 
     Both text extraction modes use this, so that they read the same fonts. An
-    entry that is not a font dictionary is skipped.
+    entry that is not a font dictionary, or that cannot be resolved, is
+    skipped.
 
     Returns:
         The Font objects, keyed by font name.
@@ -152,7 +153,10 @@ def _create_fonts(font_resources: DictionaryObject) -> dict[str, Font]:
     """
     fonts: dict[str, Font] = {}
     for font_name in font_resources:
-        font_dictionary = font_resources[font_name]
+        try:
+            font_dictionary = font_resources[font_name]
+        except (AttributeError, TypeError):
+            continue
         if not isinstance(font_dictionary, DictionaryObject):
             continue
         try:
@@ -2037,6 +2041,11 @@ class PageObject(DictionaryObject):
 
         font_resources = _get_font_resources(resources_dict)
         fonts = _create_fonts(font_resources)
+        # Only fonts that could be created, so that Tf never resolves an entry
+        # that _create_fonts had to skip.
+        font_dictionaries = {
+            font_name: cast(DictionaryObject, font_resources[font_name]) for font_name in fonts
+        }
         # Override space width, if the user supplied a space_width value
         if isinstance(space_width, (float, int)):
             for font in fonts.values():
@@ -2060,7 +2069,7 @@ class PageObject(DictionaryObject):
 
         # Initialize the extractor with the necessary parameters
         extractor = TextExtraction()
-        extractor.initialize_extraction(orientations, visitor_text, font_resources, fonts)
+        extractor.initialize_extraction(orientations, visitor_text, font_dictionaries, fonts)
 
         for operands, operator in content.operations:
             if visitor_operand_before is not None:
