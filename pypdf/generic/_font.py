@@ -19,7 +19,7 @@ from pypdf.generic import (
     TextStringObject,
 )
 
-from .._cmap import get_encoding
+from .._cmap import get_encoding, load_fonttools_table
 from .._codecs import encoding_dict_from_named_encoding
 from .._codecs.adobe_glyphs import adobe_glyphs
 from .._utils import logger_warning
@@ -29,7 +29,6 @@ from ..errors import LimitReachedError, PdfReadError
 if TYPE_CHECKING:
     from fontTools.ttLib.tables._h_e_a_d import table__h_e_a_d
     from fontTools.ttLib.tables._p_o_s_t import table__p_o_s_t
-    from fontTools.ttLib.tables.DefaultTable import DefaultTable
     from fontTools.ttLib.tables.O_S_2f_2 import table_O_S_2f_2
 
     from .._writer import PdfWriter
@@ -418,10 +417,9 @@ class Font:
             if source_key in font_descriptor_obj:
                 if "font_file" in font_descriptor_kwargs:
                     raise PdfReadError(f"More than one /FontFile found in {font_descriptor_obj}")
-
                 try:
-                    font_file = font_descriptor_obj[source_key].get_object()
-                    font_descriptor_kwargs["font_file"] = font_file
+                    if isinstance(font_file := font_descriptor_obj[source_key].get_object(), StreamObject):
+                        font_descriptor_kwargs["font_file"] = font_file
                 except PdfReadError as exception:
                     logger_warning(
                         "Failed to get %(source_key)r in %(font_descriptor_obj)s: %(error)s",
@@ -446,11 +444,13 @@ class Font:
         name = base_font.removeprefix("/") if isinstance(base_font, str) else "Unknown"
         sub_type_value = pdf_font_dict.get("/Subtype", "Unknown")
         sub_type = sub_type_value.removeprefix("/") if isinstance(sub_type_value, str) else "Unknown"
-        encoding, character_map = get_encoding(pdf_font_dict)
+        encoding: str | dict[int, str] = {}
+        character_map: dict[Any, Any] = {}
         font_descriptor = None
         character_widths: dict[str, float] = {}
         interpretable = True
 
+        font_descriptor_kwargs: dict[str, Any] = {"name": name}
         font_resource_default_width: float = 0.0
         # Deal with fonts by type; Type1, TrueType and certain Type3
         if sub_type in ("Type1", "MMType1", "TrueType", "Type3"):
@@ -465,32 +465,31 @@ class Font:
                 )
             if interpretable:  # Save some overhead if font is not interpretable
                 width_scale = cls._get_type3_width_scale(pdf_font_dict) if sub_type == "Type3" else None
-                if "/Widths" in pdf_font_dict:
-                    cls._collect_tt_t1_character_widths(
-                        pdf_font_dict, character_map, encoding, character_widths, width_scale
-                    )
-
-                elif name in CORE_FONT_METRICS:
-                    font_descriptor = CORE_FONT_METRICS[name].font_descriptor
-                    for code, character in cast(dict[int, str], encoding).items():
-                        # Look up the width using the glyph name from the encoding
-                        if character in CORE_FONT_METRICS[name].character_widths:
-                            character_widths[chr(code)] = CORE_FONT_METRICS[name].character_widths[character]
                 if "/FontDescriptor" in pdf_font_dict:
                     font_descriptor_obj = pdf_font_dict.get("/FontDescriptor", DictionaryObject()).get_object()
                     if isinstance(missing_width := font_descriptor_obj.get("/MissingWidth"), (float, int)):
                         font_resource_default_width = (
                             missing_width if width_scale is None else float(missing_width) * width_scale
                         )
-                    font_descriptor = FontDescriptor(**cls._parse_font_descriptor(font_descriptor_obj))
+                    font_descriptor_kwargs = cls._parse_font_descriptor(font_descriptor_obj)
                 elif "/FontBBox" in pdf_font_dict:
                     # For Type3 without Font Descriptor but with FontBBox, see Table 110 in the PDF specification 2.0
-                    font_descriptor_kwargs: dict[str, Any] = {"name": name}
                     bbox = cls._parse_bbox(pdf_font_dict["/FontBBox"])
                     if bbox is not None:
                         font_descriptor_kwargs["bbox"] = bbox
+                if "/Widths" in pdf_font_dict:
                     font_descriptor = FontDescriptor(**font_descriptor_kwargs)
-
+                    encoding, character_map = get_encoding(pdf_font_dict, sub_type, font_descriptor)
+                    cls._collect_tt_t1_character_widths(
+                        pdf_font_dict, character_map, encoding, character_widths, width_scale
+                    )
+                elif name in CORE_FONT_METRICS:
+                    font_descriptor = CORE_FONT_METRICS[name].font_descriptor
+                    encoding, character_map = get_encoding(pdf_font_dict, sub_type, font_descriptor)
+                    for code, character in cast(dict[int, str], encoding).items():
+                        # Look up the width using the glyph name from the encoding
+                        if character in CORE_FONT_METRICS[name].character_widths:
+                            character_widths[chr(code)] = CORE_FONT_METRICS[name].character_widths[character]
         else:
             # Composite font or CID font - CID fonts have a /W array mapping character codes
             # to widths stashed in /DescendantFonts.
@@ -516,7 +515,7 @@ class Font:
                     if isinstance(default_width := d_font.get("/DW"), (float, int)):
                         font_resource_default_width = default_width
                     font_descriptor_obj = d_font.get("/FontDescriptor", DictionaryObject()).get_object()
-                    font_descriptor = FontDescriptor(**cls._parse_font_descriptor(font_descriptor_obj))
+                    font_descriptor_kwargs = cls._parse_font_descriptor(font_descriptor_obj)
                 else:
                     logger_warning(
                         "Expected a dictionary for the descendant font, got %(d_font)s. Ignoring it.",
@@ -525,7 +524,10 @@ class Font:
                     )
 
         if not font_descriptor:
-            font_descriptor = FontDescriptor(name=name)
+            font_descriptor = FontDescriptor(**font_descriptor_kwargs)
+
+        if not encoding:
+            encoding, character_map = get_encoding(pdf_font_dict, sub_type, font_descriptor)
 
         space_char = cls._get_space_char(encoding, character_map)
         # Set a default width
@@ -546,44 +548,6 @@ class Font:
             space_char=space_char,
             interpretable=interpretable
         )
-
-    @staticmethod
-    def _load_fonttools_table(table_name: str, is_critical: bool, tt_font_object: TTFont) -> DefaultTable | None:
-        """Once we have a TTFont object, we can try to get the necessary font tables from
-        which we collect the information to instantiate a Font class. However, some of
-        these tables might be missing from the embedded font file, and others might be
-        corrupt in some form and then throw a struct.error on decompilation. We decompile
-        all tables we need using this method to guard against fontTools exceptions.
-
-        This method distinguishes between optional tables and critical tables without which
-        we cannot instantiate a Font. For critical tables, raises PdfReadError if missing
-        OR if binary data is corrupt. For optional tables, it logs warnings instead.
-        """
-        try:
-            # tt_font.get() automatically triggers table.decompile() under the hood
-            table = tt_font_object.get(table_name)
-            if table is None:
-                if is_critical:
-                    raise PdfReadError(f"Font file does not have a {table_name!r} table")
-                logger_warning(
-                    "Optional font table %(table_name)r is missing from font file",
-                    source=__name__,
-                    table_name=table_name
-                )
-                return None
-        except Exception as exception:
-            if is_critical:
-                raise PdfReadError(
-                    f"Font table {table_name!r} is corrupt or truncated: {exception}"
-                ) from exception
-            logger_warning(
-                "Optional font table %(table_name)r is corrupt and will be ignored: %(exception)s",
-                source=__name__,
-                table_name=table_name,
-                exception=exception
-            )
-            return None
-        return table
 
     @staticmethod
     def _get_font_flags_from_truetype_font_tables(
@@ -664,7 +628,7 @@ class Font:
                 os2_table,
                 postscript_table
             ) = (
-                cls._load_fonttools_table(
+                load_fonttools_table(
                     table_name=table_name,
                     is_critical=table_name in {"head", "hmtx", "cmap"},
                     tt_font_object=tt_font_object
@@ -811,7 +775,7 @@ class Font:
             else:
                 with tt_font_object:
                     # Read reverse_cmap and encoding_cmap from the font file if we can get a cmap
-                    tt_font_cmap_table = self._load_fonttools_table(
+                    tt_font_cmap_table = load_fonttools_table(
                         table_name="cmap", is_critical=False, tt_font_object=tt_font_object
                     )
                     if tt_font_cmap_table and (best_cmap := tt_font_cmap_table.getBestCmap()):

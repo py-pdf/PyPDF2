@@ -4,11 +4,12 @@ from binascii import unhexlify
 from functools import partial
 from hashlib import sha256
 from io import BytesIO
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Union, cast
 
 from ._codecs import adobe_glyphs, charset_encoding
 from ._utils import logger_error, logger_warning
-from .errors import LimitReachedError
+from .constants import FontFlags
+from .errors import LimitReachedError, PdfReadError
 from .generic import (
     ArrayObject,
     DecodedStreamObject,
@@ -18,6 +19,16 @@ from .generic import (
     is_null_or_none,
 )
 from .generic._data_structures import _FontFileEncoding
+
+if TYPE_CHECKING:
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables.DefaultTable import DefaultTable
+
+    from .generic._font import FontDescriptor
+
+
+MAC_OS_STANDARD_GLYPH_ORDER_LENGTH = 258
+
 
 _predefined_cmap: dict[str, str] = {
     "/Identity-H": "utf-16-be",
@@ -51,9 +62,9 @@ _predefined_cmap: dict[str, str] = {
 
 
 def get_encoding(
-    ft: DictionaryObject
+    ft: DictionaryObject, sub_type: str, font_descriptor: "FontDescriptor"
 ) -> tuple[str | dict[int, str], dict[Any, Any]]:
-    encoding = _parse_encoding(ft)
+    encoding = _parse_encoding(ft, sub_type, font_descriptor)
     map_dict, int_entry = _parse_to_unicode(ft)
 
     # Apply rule from PDF ref 1.7 §5.9.1, 1st bullet:
@@ -69,7 +80,7 @@ def get_encoding(
 
 
 def _parse_encoding(
-    ft: DictionaryObject
+    ft: DictionaryObject, sub_type: str, font_descriptor: "FontDescriptor"
 ) -> str | dict[int, str]:
     encoding: str | list[str] | dict[int, str] = []
     embedded_font_encoding: dict[int, str] = {}
@@ -80,14 +91,15 @@ def _parse_encoding(
 
     has_no_encoding = is_null_or_none(enc)
     has_no_base_encoding = isinstance(enc, DictionaryObject) and "/BaseEncoding" not in enc
+    is_symbolic_truetype_font = (
+        (font_descriptor.flags & FontFlags.SYMBOLIC) == FontFlags.SYMBOLIC
+        and sub_type == "TrueType"
+    )
 
     # For embedded simple fonts, parse the font programme as a basis, but only when encoding is not defined
     # or when base encoding is absent from an encoding dictionary.
-    if (
-        (has_no_encoding or has_no_base_encoding) and
-        ft.get("/Subtype", "") == "/Type1"
-    ):
-        embedded_font_encoding = _parse_encoding_from_embedded_font(ft)
+    if ((has_no_encoding or has_no_base_encoding) and sub_type == "Type1") or is_symbolic_truetype_font:
+        embedded_font_encoding = _parse_encoding_from_embedded_font(ft, sub_type, font_descriptor)
 
     # When ft["/Encoding"] is absent or cannot be used, use StandardEncoding as a basis, and add
     # what the embedded font file encoding says, if present. See Table 114, PDF Reference 1.7 / 2.0
@@ -97,11 +109,13 @@ def _parse_encoding(
             encoding = dict(
                 zip(range(256), charset_encoding[cast(str, ft["/BaseFont"])], strict=True)
             )
-        else:
+        elif not is_symbolic_truetype_font:
             # Set StandardEncoding as fallback option.
             encoding = dict(
                 zip(range(256), charset_encoding["/StandardEncoding"], strict=True)
             )
+        else:
+            encoding = {}
         # Overwrite the standard encoding with the encoding information from the embedded font file.
         _correct_encoding(embedded_font_encoding, encoding)
         return encoding
@@ -496,7 +510,11 @@ def _correct_encoding(
         encoding[character_code] = unicode_code_point
 
 
-def _parse_encoding_from_embedded_font(font_dictionary: DictionaryObject) -> dict[int, str]:
+def _parse_encoding_from_embedded_font(
+        font_dictionary: DictionaryObject,
+        sub_type: str,
+        font_descriptor: "FontDescriptor"
+    ) -> dict[int, str]:
     """
     Derive the encoding from an embedded font program, caching the result on its stream. See Table 126
     about embedded font file organization in the PDF specification 1.7 for details
@@ -506,49 +524,47 @@ def _parse_encoding_from_embedded_font(font_dictionary: DictionaryObject) -> dic
     expensive, so each stream is parsed once and reused until its data changes, which a digest of the data
     detects (a writer may replace the font program). See #4156.
     """
-    if (
-        "/FontDescriptor" not in font_dictionary or
-        not isinstance(font_descriptor := font_dictionary["/FontDescriptor"], DictionaryObject)
-    ):
+    if font_descriptor.font_file is None:
         return {}
 
-    if not any(
-        (font_file := target) in font_descriptor
-        and isinstance(font_file_dict := cast(StreamObject, font_descriptor[font_file]), StreamObject)
-        for target in ("/FontFile", "/FontFile3")
-    ):
-        return {}
+    # Detect CFF Type1 font file
+    if sub_type == "Type1" and font_descriptor.font_file.get("/Subtype", None) in {"/Type1C", "/OpenType"}:
+        font_sub_type = "Type1C"
+    else:
+        font_sub_type = sub_type
 
     font_file_handlers = {
         # A normal Type1 font file, can be part of a Type1 or MMType1 font dictionary.
-        "/FontFile": _derive_encoding_from_type1_font_file,
+        "Type1": _derive_encoding_from_type1_font_file,
+        # A TrueType font file
+        "TrueType": _derive_encoding_from_truetype_font_file,
         # A CFF Type1 font file, as part of a Type1 or MMType1 font dictionary.
-        "/FontFile3": _derive_encoding_from_cff_type1_font_file,
+        "Type1C": _derive_encoding_from_cff_type1_font_file,
     }
-    font_file_processor = font_file_handlers[font_file]
 
+    font_file_processor = font_file_handlers[font_sub_type]
     from .generic._font import HAS_FONTTOOLS  # noqa: PLC0415
-    if font_file == "/FontFile3" and not HAS_FONTTOOLS:
+    if font_sub_type in {"TrueType", "Type1C"} and not HAS_FONTTOOLS:
         logger_warning(
             (
-                "fontTools is required to fully parse the encoding of a CFF Type1 font in font "
-                "dictionary %(font_dictionary)s, but is not installed. Consider installing "
-                "fontTools if you encounter encoding problems."
+                "fontTools is required to fully parse the encoding of a CFF Type1 font or TrueType "
+                "font in font dictionary %(font_dictionary)s, but is not installed. Consider "
+                "installing fontTools if you encounter encoding problems."
             ),
             source=__name__,
             font_dictionary=font_dictionary,
         )
         return {}
 
-    if not (font_file_data := font_file_dict.get_data()):
+    if not (font_file_data := font_descriptor.font_file.get_data()):
         return {}
 
     digest = sha256(font_file_data).digest()
-    cached = font_file_dict._font_file_encoding
+    cached = font_descriptor.font_file._font_file_encoding
     if cached is None or cached.digest != digest:
         cached_encoding = font_file_processor(font_file_data)
         cached = _FontFileEncoding(digest, cached_encoding)
-        font_file_dict._font_file_encoding = cached
+        font_descriptor.font_file._font_file_encoding = cached
     return cached.embedded_font_encoding
 
 
@@ -622,3 +638,146 @@ def _derive_encoding_from_type1_font_file(font_data: bytes) -> dict[int, str]:
                 embedded_font_encoding[i] = unipoint
 
     return embedded_font_encoding
+
+
+def load_fonttools_table(table_name: str, is_critical: bool, tt_font_object: "TTFont") -> Union["DefaultTable", None]:
+    """Once we have a TTFont object, we can try to get the necessary font tables from
+    which we collect the information to instantiate a Font class. However, some of
+    these tables might be missing from the embedded font file, and others might be
+    corrupt in some form and then throw a struct.error on decompilation. We decompile
+    all tables we need using this method to guard against fontTools exceptions.
+
+    This method distinguishes between optional tables and critical tables without which
+    we cannot instantiate a Font. For critical tables, raises PdfReadError if missing
+    OR if binary data is corrupt. For optional tables, it logs warnings instead.
+    """
+    try:
+        # tt_font.get() automatically triggers table.decompile() under the hood
+        table = tt_font_object.get(table_name)
+        if table is None:
+            if is_critical:
+                raise PdfReadError(f"Font file does not have a {table_name!r} table")
+            logger_warning(
+                "Optional font table %(table_name)r is missing from font file",
+                source=__name__,
+                table_name=table_name
+            )
+            return None
+
+    except Exception as exception:
+        if is_critical:
+            raise PdfReadError(
+                f"Font table {table_name!r} is corrupt or truncated: {exception}"
+            ) from exception
+        logger_warning(
+            "Optional font table %(table_name)r is corrupt and will be ignored: %(exception)s",
+            source=__name__,
+            table_name=table_name,
+            exception=exception
+        )
+        return None
+
+    return table
+
+
+def _resolve_ttf_char_code(char_code: int, glyph_name: str, encoding: str | None) -> str | None:
+    """
+    Resolve a single-byte TrueType character code and glyph name to a Unicode character.
+    Uses ``encoding`` as a fallback. Passing ``None`` means that the byte value carries no
+    known meaning for this font, so only the glyph name is used.
+    """
+    # No need to check whether glyph_name isn't empty or ".notdef, because a fontTools
+    # cmap (from which we derive glyph_name) will not return a character code for a
+    # .notdef glyph, and it will generate a glyph name for an unnamed glyph.
+    if char_code >= 256:
+        return None
+    if (unipoint := adobe_glyphs.get(f"/{glyph_name}")):
+        return unipoint
+    if encoding is None:
+        return None
+    # No need to guard against UnicodeDecodeError because all 0 <= character codes < 256 will
+    # decode cleanly with "mac_roman", and fontTools cmap tables store character codes as
+    # unsigned ints, which means that we don't need to take into account negative values.
+    return bytes([char_code]).decode(encoding)
+
+
+def _has_standard_macintosh_glyph_order(
+    tt_font_object: "TTFont", mac_roman_cmap: "DefaultTable"
+) -> bool:
+    """Check whether the glyphs of the Macintosh (1, 0) subtable follow the standard Macintosh glyph order.
+
+    A symbolic TrueType font without /Encoding and /ToUnicode can store its characters as
+    Mac OS Roman byte values or as Windows ANSI ones, and its glyph names need not identify
+    them - a post table of version 3.0 carries no names at all. Reading such codes as Mac
+    Roman is only safe if every code selects the glyph that the standard Macintosh glyph
+    order assigns to that Mac Roman character. Subset fonts renumber their glyphs, and there
+    the codes have to keep the reading they had before.
+    """
+    from fontTools.ttLib.standardGlyphOrder import standardGlyphOrder  # noqa: PLC0415
+    glyph_order = tt_font_object.getGlyphOrder()
+    gid_by_glyph_name = {glyph_name: gid for gid, glyph_name in enumerate(glyph_order)}
+    has_code = False
+    for char_code, glyph_name in mac_roman_cmap.cmap.items():
+        if char_code < 256:
+            has_code = True
+            if not(
+                # No need to check whether gid is an int, this is already guaranteed by tt_font_object.getGlyphOrder()
+                (gid := gid_by_glyph_name.get(glyph_name)) is not None
+                and gid < MAC_OS_STANDARD_GLYPH_ORDER_LENGTH
+                # No need to guard against UnicodeDecodeError because all 0 <= character codes < 256 will
+                # decode cleanly with "mac_roman", and fontTools cmap tables store character codes as
+                # unsigned ints, which means that we don't need to take into account negative values.
+                and adobe_glyphs.get(f"/{standardGlyphOrder[gid]}") == bytes([char_code]).decode("mac_roman")
+            ):
+                return False
+    return has_code
+
+
+def _derive_encoding_from_truetype_font_file(font_data: bytes) -> dict[int, str]:
+    """Derive an encoding from an embedded TrueType font file (see PDF specification Section 9.6.6.4)."""
+    embedded_font_encoding: dict[int, str] = {}
+    try:
+        from fontTools.ttLib import TTFont  # noqa: PLC0415
+        with TTFont(BytesIO(font_data)) as tt_font_object:
+            cmap_table = load_fonttools_table(
+                table_name="cmap", is_critical=False, tt_font_object=tt_font_object
+            )
+            if not cmap_table:
+                return embedded_font_encoding
+
+            # A symbolic font without /Encoding and /ToUnicode can store its characters as Mac OS
+            # Roman or as Windows ANSI byte values, and only the glyph order of the font tells
+            # which one it is - a post table of version 3.0 carries no glyph names at all.
+            mac_roman_cmap = cmap_table.getcmap(1, 0)
+            uses_mac_roman = mac_roman_cmap is not None and _has_standard_macintosh_glyph_order(
+                tt_font_object, mac_roman_cmap
+            )
+
+            # Microsoft Symbol (3, 0): Table keys can exist in four different ranges: 0x0000..0x00FF,
+            # 0xF000..0xF0FF, 0xF100..0xF1FF and 0xF200..0xF2FF. They need to be normalized to 0x00..0xFF.
+            fallback_encoding: str | None = "mac_roman" if uses_mac_roman else "cp1252"
+            if win_sym := cmap_table.getcmap(3, 0):
+                for raw_code, glyph_name in win_sym.cmap.items():
+                    char_code = raw_code & 0x00FF if (raw_code >> 8) in (0xF0, 0xF1, 0xF2) else raw_code
+                    if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, fallback_encoding)):
+                        embedded_font_encoding[char_code] = unipoint
+                if embedded_font_encoding:
+                    return embedded_font_encoding
+
+            # Macintosh Roman (1, 0): Table keys are direct 0..255 byte codes. Unless the glyph order
+            # is the standard Macintosh one, these codes are not known to be Mac OS Roman byte values
+            # - the font may just as well store Windows ANSI ones here - so they keep their previous
+            # reading instead of being overwritten.
+            if not mac_roman_cmap:
+                return embedded_font_encoding
+
+            fallback_encoding = "mac_roman" if uses_mac_roman else None
+            for char_code, glyph_name in mac_roman_cmap.cmap.items():
+                if (unipoint := _resolve_ttf_char_code(char_code, glyph_name, fallback_encoding)):
+                    embedded_font_encoding[char_code] = unipoint
+            return embedded_font_encoding
+
+    except MemoryError:  # pragma: no cover  # TODO: BLE001
+        raise
+    except Exception:
+        return embedded_font_encoding

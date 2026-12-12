@@ -4,12 +4,16 @@ from io import BytesIO
 from unittest import mock
 
 import pytest
+from fontTools.ttLib import TTFont
+from fontTools.ttLib.standardGlyphOrder import standardGlyphOrder
 
 from pypdf import PdfReader, PdfWriter
 from pypdf._cmap import (
     __parse_bfrange__decode,
     _check_token_length,
     _derive_encoding_from_cff_type1_font_file,
+    _derive_encoding_from_truetype_font_file,
+    _derive_encoding_from_type1_font_file,
     _parse_encoding,
     _parse_encoding_from_embedded_font,
     get_encoding,
@@ -18,6 +22,7 @@ from pypdf._cmap import (
     prepare_cm,
 )
 from pypdf._codecs import charset_encoding
+from pypdf.constants import FontFlags
 from pypdf.errors import LimitReachedError
 from pypdf.generic import (
     ArrayObject,
@@ -34,7 +39,7 @@ from pypdf.generic import (
     StreamObject,
     TextStringObject,
 )
-from pypdf.generic._font import Font
+from pypdf.generic._font import Font, FontDescriptor
 
 from . import RESOURCE_ROOT, get_data_from_url
 from .test_text_extraction import _page_with_helvetica
@@ -234,7 +239,7 @@ def test__derive_encoding_from_type1_font_file():
     """This tests deriving an encoding from an embedded Type1 font and addresses issue #2290"""
     reader = PdfReader(BytesIO(get_data_from_url(name="iss2290.pdf")))
     ft = reader.pages[0]["/Resources"]["/Font"]["/F1"]
-    embedded_encoding = _parse_encoding_from_embedded_font(ft)
+    embedded_encoding = _parse_encoding_from_embedded_font(ft, "Type1", FontDescriptor())
     # The encoding of this font is "/WinAnsiEncoding". Assert that we have
     # correctly derived this encoding from the embedded font.
     win_ansi_encoding = dict(zip(range(256), charset_encoding[ft["/Encoding"]], strict=True))
@@ -372,15 +377,16 @@ def test_function_in_font_widths(caplog):
 def test_get_encoding__encoding_value_is_none():
     ft = DictionaryObject()
     ft[NameObject("/Encoding")] = NullObject()
-    assert get_encoding(ft) == (
+    assert get_encoding(ft, "Type1", FontDescriptor()) == (
         dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True)),
         {}
     )
 
 
 def _type1_font(font_file_data: bytes) -> DictionaryObject:
-    font_file = DecodedStreamObject()
+    font_file = StreamObject()
     font_file.set_data(font_file_data)
+    font_file.update({NameObject("/Length1"): NumberObject(len(font_file_data))})
     font_descriptor = DictionaryObject()
     font_descriptor[NameObject("/FontFile")] = font_file
     ft = DictionaryObject()
@@ -392,7 +398,8 @@ def _type1_font(font_file_data: bytes) -> DictionaryObject:
 def test_get_encoding__type1_font_file_without_encoding():
     # Clear part of the embedded Type1 program has no /Encoding section.
     ft = _type1_font(b"%!PS-AdobeFont\n/FontName /Foo def\neexec\nbinary")
-    assert get_encoding(ft) == (
+    font_descriptor = FontDescriptor(**Font._parse_font_descriptor(ft["/FontDescriptor"]))
+    assert get_encoding(ft, "Type1", font_descriptor) == (
         dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True)),
         {}
     )
@@ -408,10 +415,9 @@ def test_get_encoding__type1_font_file_truncated_dup_line():
     - Lines with a non-integer character code; and
     - Valid lines lacking whitespace before the glyph slash (e.g., ``97/a``).
     """
-    ft = _type1_font(
+    encoding = _derive_encoding_from_type1_font_file(
         b"/Encoding 256 array\ndup\ndup 65\ndup 66 /c\ndup 97/a put\ndup 97/a tup\ndup abc/a put\nreadonly def\neexec\n"
     )
-    encoding = _parse_encoding_from_embedded_font(ft)
     assert encoding == {97: "a"}
 
 
@@ -444,7 +450,7 @@ def test_get_encoding__builtin_encoding_of_symbolic_core_font(base_font, expecte
     ft[NameObject("/Type")] = NameObject("/Font")
     ft[NameObject("/Subtype")] = NameObject("/Type1")
     ft[NameObject("/BaseFont")] = NameObject(base_font)
-    encoding, _character_map = get_encoding(ft)
+    encoding, _character_map = get_encoding(ft, "Type1", FontDescriptor())
     assert isinstance(encoding, dict)
     assert len(encoding) == 256
     for code, character in expected.items():
@@ -876,13 +882,14 @@ def test__derive_encoding_from_cff_type1_font_file_guards(caplog):
         }
     )
     font_file_stream.update({NameObject("/Subtype"): NameObject("/Type1C")})
-    font_descriptor = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
-    font_dict[NameObject("/FontDescriptor")] = font_descriptor
+    font_descriptor_object = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
+    font_dict[NameObject("/FontDescriptor")] = font_descriptor_object
     # Ensure a warning is logged when fontTools is missing for CFF Type1 font parsing
+    font_descriptor = FontDescriptor(**Font._parse_font_descriptor(font_descriptor_object))
     with mock.patch("pypdf.generic._font.HAS_FONTTOOLS", False):
-        _parse_encoding(font_dict)
+        _parse_encoding(font_dict, "Type1", font_descriptor)
     assert (
-        "fontTools is required to fully parse the encoding of a CFF Type1 font in font dictionary"
+        "fontTools is required to fully parse the encoding of a CFF Type1 font or TrueType font in font dictionary"
         in caplog.text
     )
 
@@ -892,9 +899,9 @@ def test__derive_encoding_from_cff_type1_font_file_guards(caplog):
     # Test raising an exception while parsing font data
     font_file_stream.set_data(b"Corrupt font data")
     font_file_stream.update({NameObject("/Subtype"): NameObject("/Type1C")})
-    font_descriptor = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
-    font_dict[NameObject("/FontDescriptor")] = font_descriptor
-    _parse_encoding(font_dict)
+    font_descriptor_object = DictionaryObject({NameObject("/FontFile3"): font_file_stream})
+    font_dict[NameObject("/FontDescriptor")] = font_descriptor_object
+    _parse_encoding(font_dict, "Type1", font_descriptor)
 
     # Ensure we return early when encoding is a string
     mock_cff_set = mock.MagicMock()
@@ -903,7 +910,7 @@ def test__derive_encoding_from_cff_type1_font_file_guards(caplog):
     mock_cff_set.topDictIndex = [mock_font_str_encoding]
 
     with mock.patch("fontTools.cffLib.CFFFontSet", return_value=mock_cff_set):
-        _parse_encoding(font_dict)
+        _parse_encoding(font_dict, "Type1", font_descriptor)
 
 
 def _generate_font_with_differences(differences: PdfObject) -> DictionaryObject:
@@ -940,7 +947,7 @@ def _generate_font_with_differences(differences: PdfObject) -> DictionaryObject:
 )
 def test_get_encoding__differences_not_an_array(caplog, differences, expected):
     """/Differences must be an array; iterating a non-array raised a TypeError."""
-    encoding, _ = get_encoding(_generate_font_with_differences(differences))
+    encoding, _ = get_encoding(_generate_font_with_differences(differences), "Type1", FontDescriptor())
 
     assert encoding == dict(enumerate(charset_encoding["/StandardEncoding"]))
     assert expected in caplog.text
@@ -949,7 +956,9 @@ def test_get_encoding__differences_not_an_array(caplog, differences, expected):
 def test_get_encoding__differences_is_an_array(caplog):
     """The regular path: a proper /Differences array is still applied."""
     encoding, _ = get_encoding(
-        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject("/quotesingle")]))
+        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject("/quotesingle")])),
+        "Type1",
+        FontDescriptor()
     )
 
     assert encoding[65] == "'"
@@ -991,7 +1000,9 @@ def test_get_encoding__differences_with_invalid_entry(
 ) -> None:
     """An entry that is neither a character code nor a glyph name is skipped without consuming a code."""
     encoding, _ = get_encoding(
-        _generate_font_with_differences(ArrayObject([NumberObject(65), entry, NameObject("/quotesingle")]))
+        _generate_font_with_differences(ArrayObject([NumberObject(65), entry, NameObject("/quotesingle")])),
+        "Type1",
+        FontDescriptor()
     )
 
     assert encoding[65] == "'"
@@ -1006,7 +1017,7 @@ def test_get_encoding__differences_with_indirect_entries(caplog: pytest.LogCaptu
         [writer._add_object(NumberObject(65)), writer._add_object(NameObject("/quotesingle"))]
     )
 
-    encoding, _ = get_encoding(_generate_font_with_differences(differences))
+    encoding, _ = get_encoding(_generate_font_with_differences(differences), "Type1", FontDescriptor())
 
     assert encoding[65] == "'"
     assert encoding[66] == "B"
@@ -1024,7 +1035,9 @@ def test_get_encoding__differences_with_indirect_entries(caplog: pytest.LogCaptu
 def test_get_encoding__unicode_glyph_names(glyph_name, expected):
     """Regression test for #2273: decode Unicode glyph names in /Differences."""
     encoding, _ = get_encoding(
-        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject(glyph_name)]))
+        _generate_font_with_differences(ArrayObject([NumberObject(65), NameObject(glyph_name)])),
+        "Type1",
+        FontDescriptor()
     )
 
     assert encoding[65] == expected
@@ -1235,7 +1248,7 @@ def test_get_encoding__unknown_base_encoding_falls_back_to_standard_encoding(cap
             NameObject("/BaseEncoding"): NameObject("/UnknownEncoding"),
         }),
     })
-    encoding, _ = get_encoding(font)
+    encoding, _ = get_encoding(font, "Type1", FontDescriptor())
     assert encoding == dict(zip(range(256), charset_encoding["/StandardEncoding"], strict=True))
     assert "not implemented yet" in caplog.text
 
@@ -1250,7 +1263,7 @@ def test_get_encoding__to_unicode_stream_with_str_data() -> None:
     to_unicode = DecodedStreamObject()
     to_unicode.set_data("beginbfchar\n<01> <0041>\nendbfchar")
     font = DictionaryObject({NameObject("/ToUnicode"): to_unicode})
-    _, map_dict = get_encoding(font)
+    _, map_dict = get_encoding(font, "Type1", FontDescriptor())
     assert map_dict["\x01"] == "A"
 
 
@@ -1279,3 +1292,199 @@ def test_prepare_cm__rejects_oversized_structure_before_expand() -> None:
             LimitReachedError, match=r"^Maximum /ToUnicode preparation limit reached: 85 > 84\.$",
     ):
         prepare_cm(font)
+
+
+def test__derive_encoding_from_truetype_font_file(caplog: pytest.LogCaptureFixture):
+    pdf_path = RESOURCE_ROOT / "issue-4591.pdf"
+    reader = PdfReader(pdf_path)
+    text = reader.pages[0].extract_text()
+    assert text == "“décembre, crème, l'eau\nÀ côté : Être, ça, où, Noël”"
+    with mock.patch("pypdf.generic._font.HAS_FONTTOOLS", False):
+        text = reader.pages[0].extract_text()
+    assert (
+        "fontTools is required to fully parse the encoding of a CFF Type1 font or TrueType font in font dictionary"
+        in caplog.text
+    )
+
+    # Test with fontTools
+    pytest.importorskip("fontTools", reason="Requires fontTools")
+    font_data = reader.pages[0]["/Resources"]["/Font"]["/F1"]["/FontDescriptor"]["/FontFile2"].get_data()
+    crippled_font_data = BytesIO()
+    expected_encoding = {
+        32: " ",
+        37: "%",
+        38: "Ā",
+        39: "'",
+        44: ",",
+        58: ":",
+        78: "N",
+        97: "a",
+        98: "b",
+        99: "c",
+        100: "d",
+        101: "e",
+        108: "l",
+        109: "m",
+        111: "o",
+        114: "r",
+        116: "t",
+        117: "u",
+        147: "“",
+        148: "”",
+        192: "À",
+        202: "Ê",
+        231: "ç",
+        232: "è",
+        233: "é",
+        235: "ë",
+        244: "ô",
+        249: "ù",
+    }
+    with TTFont(BytesIO(font_data)) as tt_font_object:
+        # We have two pathways in _derive_encoding_from_truetype_font_file(), one for
+        # a Windows Symbolic (3, 0) CMap, and one for a Mac Roman (1, 0) CMap. We first
+        # test the (3, 0) CMap pathway. The (3, 0) CMap in our test file's font defines
+        # a character code for "Ā", which is absent from its (1, 0) cmap.
+        cmap_table = tt_font_object["cmap"]
+        embedded_encoding = _derive_encoding_from_truetype_font_file(font_data)
+        assert "Ā" in embedded_encoding.values()
+        assert embedded_encoding == expected_encoding
+
+        # Test the Mac Roman CMap pathway by emptying the Windows Symbolic CMap...
+        win_sym = cmap_table.getcmap(3, 0)
+        for key in win_sym.cmap:
+            win_sym.cmap[key] = ".notdef"
+        tt_font_object.save(crippled_font_data)
+        crippled_font_data.seek(0)
+        embedded_encoding = _derive_encoding_from_truetype_font_file(crippled_font_data.read())
+        assert "Ā" not in embedded_encoding.values()
+        del expected_encoding[37]
+        del expected_encoding[38]
+        assert embedded_encoding == expected_encoding
+
+        # Test absent Mac Roman table
+        crippled_font_data.seek(0)
+        cmap_table.tables = [
+            table for table in cmap_table.tables
+            if table.platformID != 1
+        ]
+        tt_font_object.save(crippled_font_data)
+        crippled_font_data.seek(0)
+        assert _derive_encoding_from_truetype_font_file(crippled_font_data.read()) == {}
+
+        # Test that we don't raise an exception with a corrupted font
+        crippled_font_data_value = crippled_font_data.getvalue()
+        garbage_bytes = b"CORRUPT_HEADER!!" + crippled_font_data_value[16:]
+        _derive_encoding_from_truetype_font_file(garbage_bytes)
+
+
+def _build_symbolic_truetype_font(
+    subtables: list[tuple[int, int, dict[int, str]]],
+    glyph_order: list[str],
+) -> bytes:
+    """Build a TrueType font with a post 3.0 table and the given cmap subtables.
+
+    Each subtable is a tuple of platform ID, encoding ID and a mapping of character code to
+    glyph name. The result carries no glyph names in its post table, like the subset fonts
+    that store symbolic text without /Encoding and /ToUnicode.
+    """
+    from fontTools.fontBuilder import FontBuilder  # noqa: PLC0415
+    from fontTools.ttLib.tables._c_m_a_p import CmapSubtable  # noqa: PLC0415
+    from fontTools.ttLib.tables._g_l_y_f import Glyph  # noqa: PLC0415
+
+    font_builder = FontBuilder(unitsPerEm=1000, isTTF=True)
+    font_builder.setupGlyphOrder(glyph_order)
+    font_builder.setupGlyf({glyph_name: Glyph() for glyph_name in glyph_order})
+    font_builder.setupHorizontalMetrics(dict.fromkeys(glyph_order, (500, 0)))
+    font_builder.setupHorizontalHeader(ascent=800, descent=-200)
+    font_builder.setupCharacterMap({0x41: glyph_order[1]})
+    font_builder.setupNameTable({"familyName": "OrderTest", "styleName": "Regular"})
+    font_builder.setupOS2()
+    font_builder.setupPost(keepGlyphNames=False)
+    cmap_table = font_builder.font["cmap"]
+    cmap_table.tables = []
+    for platform_id, encoding_id, code_to_glyph_name in subtables:
+        subtable = CmapSubtable.newSubtable(6)
+        subtable.platformID, subtable.platEncID, subtable.language = platform_id, encoding_id, 0
+        subtable.cmap = dict(code_to_glyph_name)
+        cmap_table.tables.append(subtable)
+    buffer = BytesIO()
+    font_builder.save(buffer)
+    return buffer.getvalue()
+
+
+def test__derive_encoding_from_truetype_font_file__standard_macintosh_glyph_order() -> None:
+    """Check that a (1, 0) CMap in standard Macintosh glyph order is read as Mac OS Roman.
+
+    ISO 32000-2:2020, 9.6.5.4 lets a conforming reader supply a mapping of its own for
+    character codes that the font neither names nor maps. Reading them as Mac OS Roman is
+    the reading of such a font: code 0x8E selects the glyph that the standard Macintosh
+    glyph order puts at the position of "é". The "Adieresis" is ignored in the encoding
+    because codes above 0xFF in a (1, 0) CMap are ignored when matching the glyph order.
+
+    """
+    font_data = _build_symbolic_truetype_font(
+        [(1, 0, {0x41: "A", 0x8E: "eacute", 0xD5: "quoteright", 0x101: "Adieresis"})],
+        list(standardGlyphOrder),
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {
+        0x41: "A", 0x8E: "é", 0xD5: "’",
+    }
+
+
+def test__derive_encoding_from_truetype_font_file__renumbered_glyphs_are_not_mac_roman() -> None:
+    """Check that a (1, 0) CMap with renumbered glyphs is not read as Mac OS Roman.
+
+    Subset fonts renumber their glyphs, so a byte code no longer points at the glyph that the
+    standard Macintosh glyph order assigns to that Mac OS Roman character. Such codes are left
+    unmapped: 0xFC would be U+00B8 (cedilla) in Mac OS Roman, and 0xDF would be "ß", but
+    neither is added to the encoding.
+    """
+    glyph_order = [".notdef"] + [f"glyph{index:05d}" for index in range(1, 40)]
+    font_data = _build_symbolic_truetype_font(
+        [(1, 0, {0x41: "glyph00001", 0xDF: "glyph00002", 0xFC: "glyph00003"})],
+        glyph_order,
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {}
+
+    # A symbolic TrueType font starts from an empty encoding instead of StandardEncoding, so
+    # the unresolved codes stay unmapped.
+    font_file = DecodedStreamObject()
+    font_file.set_data(font_data)
+    font_descriptor = FontDescriptor(flags=FontFlags.SYMBOLIC, font_file=font_file)
+    font = DictionaryObject({NameObject("/Subtype"): NameObject("/TrueType")})
+    encoding, _ = get_encoding(font, "TrueType", font_descriptor)
+    assert 0xFC not in encoding
+    assert 0xDF not in encoding
+
+
+def test__derive_encoding_from_truetype_font_file__renumbered_glyphs_windows_symbol() -> None:
+    """Check that a (3, 0) CMap with renumbered glyphs is read as WinAnsi, not as Mac OS Roman.
+
+    PDFBOX-921 is such a file: a postal label whose font uses WinAnsi byte values in both a
+    (1, 0) and a mirrored (3, 0) CMap while its glyph order is not the Macintosh one. Reading
+    0xC7 as Mac OS Roman would give "«" instead of "Ç".
+    """
+    glyph_order = [".notdef"] + [f"glyph{index:05d}" for index in range(1, 40)]
+    font_data = _build_symbolic_truetype_font(
+        [(3, 0, {0xF0C7: "glyph00001", 0xF0FC: "glyph00002"})],
+        glyph_order,
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {0xC7: "Ç", 0xFC: "ü"}
+
+
+def test__derive_encoding_from_truetype_font_file__windows_symbol_macintosh_glyph_order() -> None:
+    """Check that a (3, 0) CMap of a font in standard Macintosh order is read as Mac OS Roman.
+
+    pdf.js issue 2017 has this shape: the (3, 0) CMap mirrors the (1, 0) one, the font carries
+    no glyph names, and both maps follow the standard Macintosh glyph order, so 0xF0C7 has to
+    be read as "«".
+    """
+    font_data = _build_symbolic_truetype_font(
+        [
+            (1, 0, {0xC7: "guillemotleft"}),
+            (3, 0, {0xF0C7: "guillemotleft"}),
+        ],
+        list(standardGlyphOrder),
+    )
+    assert _derive_encoding_from_truetype_font_file(font_data) == {0xC7: "«"}
