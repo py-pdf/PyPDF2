@@ -1202,13 +1202,25 @@ class PdfWriter(PdfDocCommon):
                     PageAttributes.PARENT, DictionaryObject()
                 ).get_object()
 
-            for field, value in fields.items():
-                rectangle = cast(RectangleObject, annotation[AnnotationDictionaryAttributes.Rect])
-                if not (
-                    self._get_qualified_field_name(parent=parent_annotation) == field
-                    or parent_annotation.get("/T", None) == field
-                ):
-                    continue
+            if not fields:
+                continue
+            rectangle = cast(RectangleObject, annotation[AnnotationDictionaryAttributes.Rect])
+            qualified = self._get_qualified_field_name(parent=parent_annotation)
+            short = parent_annotation.get("/T")
+            # A widget can match both names. Keep the caller's order if both
+            # were supplied, and retain the scan for non-string PDF names.
+            matches: Iterable[tuple[str, str | list[str] | tuple[str, str, float]]]
+            if type(fields) is dict and isinstance(qualified, str) and isinstance(short, str):
+                if qualified == short or short not in fields:
+                    matches = ((qualified, fields[qualified]),) if qualified in fields else ()
+                elif qualified not in fields:
+                    matches = ((short, fields[short]),)
+                else:
+                    matches = ((k, v) for k, v in fields.items() if k in (qualified, short))
+            else:
+                matches = ((k, v) for k, v in fields.items() if qualified == k or short == k)
+
+            for field, value in matches:
                 if (
                     parent_annotation.get("/FT", None) == "/Ch"
                     and "/I" in parent_annotation
