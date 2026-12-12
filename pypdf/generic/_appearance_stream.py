@@ -349,7 +349,7 @@ class TextStreamAppearance(BaseStreamAppearance):
                         glyph_word = _unicode_to_glyph_id(word, reverse_cmap)
                         line_by_widths_words_glyphs.append(
                             WidthWordGlyphs(
-                                width=font.get_text_width(word) / TEXT_SPACE_TO_GLYPH_SPACE_FACTOR,
+                                width=font.get_text_width(glyph_word) / TEXT_SPACE_TO_GLYPH_SPACE_FACTOR,
                                 word=word,
                                 glyphs=glyph_word
                             )
