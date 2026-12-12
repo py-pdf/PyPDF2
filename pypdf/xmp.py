@@ -15,8 +15,9 @@ from typing import (
     TypeVar,
     cast,
 )
+from xml.dom import XMLNS_NAMESPACE
 from xml.dom.expatbuilder import ExpatBuilderNS
-from xml.dom.minidom import Document, ProcessingInstruction
+from xml.dom.minidom import Document, Node, ProcessingInstruction
 from xml.dom.minidom import Element as XmlElement
 from xml.dom.xmlbuilder import Options
 from xml.parsers.expat import ExpatError, XMLParserType
@@ -682,6 +683,26 @@ class XmpInformation(PdfObject):
                 self._custom_properties[key] = value
         return self._custom_properties
 
+    def _create_element(self, parent: XmlElement, namespace: str, name: str) -> XmlElement:
+        """Create and append an element with the intended namespace binding."""
+        doc = self.rdf_root.ownerDocument
+        if doc is None:
+            raise XmpDocumentError("XMP Document is None")
+        prefix = "rdf" if namespace == RDF_NAMESPACE else self._get_namespace_prefix(namespace)
+        element = doc.createElementNS(namespace, f"{prefix}:{name}")
+        declaration = None
+        ancestor: Node | None = parent
+        while isinstance(ancestor, XmlElement):
+            declaration = ancestor.getAttributeNodeNS(XMLNS_NAMESPACE, prefix)
+            if declaration is not None:
+                break
+            ancestor = ancestor.parentNode
+        if declaration is None or declaration.value != namespace:
+            # Keep a conflicting inherited binding intact for existing nodes.
+            element.setAttributeNS(XMLNS_NAMESPACE, f"xmlns:{prefix}", namespace)
+        parent.appendChild(element)
+        return element
+
     def _get_or_create_description(self, about_uri: str = "") -> XmlElement:
         """Get or create an rdf:Description element with the given about URI."""
         for desc in self.rdf_root.getElementsByTagNameNS(RDF_NAMESPACE, "Description"):
@@ -691,9 +712,8 @@ class XmpInformation(PdfObject):
         doc = self.rdf_root.ownerDocument
         if doc is None:
             raise XmpDocumentError("XMP Document is None")
-        desc = doc.createElementNS(RDF_NAMESPACE, "rdf:Description")
+        desc = self._create_element(self.rdf_root, RDF_NAMESPACE, "Description")
         desc.setAttributeNS(RDF_NAMESPACE, "rdf:about", about_uri)
-        self.rdf_root.appendChild(desc)
         return desc
 
     def _clear_cache_entry(self, namespace: str, name: str) -> None:
@@ -718,11 +738,9 @@ class XmpInformation(PdfObject):
             doc = self.rdf_root.ownerDocument
             if doc is None:
                 raise XmpDocumentError("XMP Document is None")
-            prefix = self._get_namespace_prefix(namespace)
-            elem = doc.createElementNS(namespace, f"{prefix}:{name}")
+            elem = self._create_element(desc, namespace, name)
             text_node = doc.createTextNode(str(value))
             elem.appendChild(text_node)
-            desc.appendChild(elem)
 
         self._update_stream()
 
@@ -739,18 +757,14 @@ class XmpInformation(PdfObject):
             doc = self.rdf_root.ownerDocument
             if doc is None:
                 raise XmpDocumentError("XMP Document is None")
-            prefix = self._get_namespace_prefix(namespace)
-            elem = doc.createElementNS(namespace, f"{prefix}:{name}")
-            bag = doc.createElementNS(RDF_NAMESPACE, "rdf:Bag")
+            elem = self._create_element(desc, namespace, name)
+            bag = self._create_element(elem, RDF_NAMESPACE, "Bag")
 
             for value in values:
                 li = doc.createElementNS(RDF_NAMESPACE, "rdf:li")
                 text_node = doc.createTextNode(str(value))
                 li.appendChild(text_node)
                 bag.appendChild(li)
-
-            elem.appendChild(bag)
-            desc.appendChild(elem)
 
         self._update_stream()
 
@@ -767,18 +781,14 @@ class XmpInformation(PdfObject):
             doc = self.rdf_root.ownerDocument
             if doc is None:
                 raise XmpDocumentError("XMP Document is None")
-            prefix = self._get_namespace_prefix(namespace)
-            elem = doc.createElementNS(namespace, f"{prefix}:{name}")
-            seq = doc.createElementNS(RDF_NAMESPACE, "rdf:Seq")
+            elem = self._create_element(desc, namespace, name)
+            seq = self._create_element(elem, RDF_NAMESPACE, "Seq")
 
             for value in values:
                 li = doc.createElementNS(RDF_NAMESPACE, "rdf:li")
                 text_node = doc.createTextNode(str(value))
                 li.appendChild(text_node)
                 seq.appendChild(li)
-
-            elem.appendChild(seq)
-            desc.appendChild(elem)
 
         self._update_stream()
 
@@ -795,9 +805,8 @@ class XmpInformation(PdfObject):
             doc = self.rdf_root.ownerDocument
             if doc is None:
                 raise XmpDocumentError("XMP Document is None")
-            prefix = self._get_namespace_prefix(namespace)
-            elem = doc.createElementNS(namespace, f"{prefix}:{name}")
-            alt = doc.createElementNS(RDF_NAMESPACE, "rdf:Alt")
+            elem = self._create_element(desc, namespace, name)
+            alt = self._create_element(elem, RDF_NAMESPACE, "Alt")
 
             for lang, value in values.items():
                 li = doc.createElementNS(RDF_NAMESPACE, "rdf:li")
@@ -805,9 +814,6 @@ class XmpInformation(PdfObject):
                 text_node = doc.createTextNode(str(value))
                 li.appendChild(text_node)
                 alt.appendChild(li)
-
-            elem.appendChild(alt)
-            desc.appendChild(elem)
 
         self._update_stream()
 
