@@ -142,6 +142,28 @@ Option D
     )
     assert b"OneWord" in appearance_stream.get_data()
 
+
+@pytest.mark.parametrize(("width", "line_count"), [(22, 2), (32, 1)])
+def test_multiline_wrap_uses_glyph_widths(width: int, line_count: int) -> None:
+    """
+    Auto-sized multiline text wraps at the width of the rendered glyphs.
+
+    At 12 pt, "W W" in /F7 is 25.44 pt wide. Looking up Unicode code
+    points instead of glyph IDs gives only 16.896 pt. Regression for #4626.
+    """
+    writer = PdfWriter(RESOURCE_ROOT / "fontsampler.pdf")
+    resource = cast(ArrayObject, writer.pages)[0]["/Resources"]["/Font"]["/F7"]
+    appearance = TextStreamAppearance(
+        layout=BaseStreamConfig(rectangle=RectangleObject((0, 0, width, 60))),
+        text="W W",
+        font=Font.from_font_resource(resource),
+        font_resource=resource,
+        font_name="/F7",
+        is_multiline=True,
+    )
+    assert appearance.get_data().count(b" Tj") == line_count
+
+
 @pytest.mark.skipif(
     not HAS_RTL_SUPPORT or not HAS_FONTTOOLS,
     reason="Requires arabic-reshaper, python-bidi and fontTools"
