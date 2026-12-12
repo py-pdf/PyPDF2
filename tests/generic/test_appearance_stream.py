@@ -25,6 +25,7 @@ from pypdf.generic import (
 )
 from pypdf.generic._appearance_stream import (
     HAS_RTL_SUPPORT,
+    TEXT_SPACE_TO_GLYPH_SPACE_FACTOR,
     BaseStreamAppearance,
     BaseStreamConfig,
     TextStreamAppearance,
@@ -735,3 +736,44 @@ def test_text_stream_appearance_highlights_selected_options() -> None:
         b"BT\n"
     )
     assert b" re\n" not in data.split(b"BT\n", 1)[1]
+
+
+def test_scale_text__multiline_descenders_stay_inside_field() -> None:
+    """
+    Auto-sized multiline text keeps the descenders of the last line inside the field.
+
+    Regression test for #4627.
+    """
+    height = 60
+    text = ("The quick brown fox jumps over the lazy dog, gypsy. " * 5)[:250]
+    appearance_stream = TextStreamAppearance(
+        layout=BaseStreamConfig(rectangle=RectangleObject((0, 0, 300, height)), border_width=0),
+        text=text,
+        is_multiline=True,
+    )
+    operations = ContentStream(appearance_stream, None).operations
+    font_size = next(float(operands[1]) for operands, operator in operations if operator == b"Tf")
+    baseline = 0.0
+    last_baseline = 0.0
+    for operands, operator in operations:
+        if operator == b"Td":
+            baseline += float(operands[1])
+        elif operator == b"Tj":
+            last_baseline = baseline
+    descent = Font.from_core_font_name().font_descriptor.bbox[1]
+    assert last_baseline + descent * font_size / TEXT_SPACE_TO_GLYPH_SPACE_FACTOR >= 0
+
+
+def test_scale_text__multiline_with_degenerate_font_bbox() -> None:
+    """A font without a usable bounding box still shrinks multiline text to fit the height."""
+    font = Font.from_core_font_name()
+    object.__setattr__(font.font_descriptor, "bbox", (0.0, 0.0, 0.0, 0.0))
+    appearance_stream = TextStreamAppearance(
+        layout=BaseStreamConfig(rectangle=RectangleObject((0, 0, 100, 10)), border_width=0),
+        text="word " * 40,
+        font=font,
+        font_resource=font.as_font_resource(),
+        is_multiline=True,
+    )
+    assert b"/Helv 12 Tf" not in appearance_stream.get_data()
+
