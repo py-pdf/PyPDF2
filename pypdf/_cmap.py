@@ -27,6 +27,9 @@ if TYPE_CHECKING:
     from .generic._font import FontDescriptor
 
 
+MAC_OS_STANDARD_GLYPH_ORDER_LENGTH = 258
+
+
 _predefined_cmap: dict[str, str] = {
     "/Identity-H": "utf-16-be",
     "/Identity-V": "utf-16-be",
@@ -711,23 +714,22 @@ def _has_standard_macintosh_glyph_order(
     the codes have to keep the reading they had before.
     """
     from fontTools.ttLib.standardGlyphOrder import standardGlyphOrder  # noqa: PLC0415
-
     glyph_order = tt_font_object.getGlyphOrder()
     gid_by_glyph_name = {glyph_name: gid for gid, glyph_name in enumerate(glyph_order)}
     has_code = False
     for char_code, glyph_name in mac_roman_cmap.cmap.items():
-        if char_code >= 256:
-            continue
-        has_code = True
-        gid = gid_by_glyph_name.get(glyph_name)
-        if gid is None or gid >= len(standardGlyphOrder):
-            return False
-        try:
-            mac_roman_char = bytes([char_code]).decode("mac_roman")
-        except UnicodeDecodeError:  # pragma: no cover
-            return False
-        if adobe_glyphs.get(f"/{standardGlyphOrder[gid]}") != mac_roman_char:
-            return False
+        if char_code < 256:
+            has_code = True
+            if not(
+                # No need to check whether gid is an int, this is already guaranteed by tt_font_object.getGlyphOrder()
+                (gid := gid_by_glyph_name.get(glyph_name)) is not None
+                and gid < MAC_OS_STANDARD_GLYPH_ORDER_LENGTH
+                # No need to guard against UnicodeDecodeError because all 0 <= character codes < 256 will
+                # decode cleanly with "mac_roman", and fontTools cmap tables store character codes as
+                # unsigned ints, which means that we don't need to take into account negative values.
+                and adobe_glyphs.get(f"/{standardGlyphOrder[gid]}") == bytes([char_code]).decode("mac_roman")
+            ):
+                return False
     return has_code
 
 
