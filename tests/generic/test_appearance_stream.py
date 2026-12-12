@@ -2,6 +2,7 @@
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from typing import cast
@@ -767,7 +768,8 @@ def test_scale_text__multiline_descenders_stay_inside_field() -> None:
 def test_scale_text__multiline_with_degenerate_font_bbox() -> None:
     """A font without a usable bounding box still shrinks multiline text to fit the height."""
     font = Font.from_core_font_name()
-    object.__setattr__(font.font_descriptor, "bbox", (0.0, 0.0, 0.0, 0.0))
+    # The descriptor is shared with the core font metrics, so replace it instead of mutating it.
+    font.font_descriptor = replace(font.font_descriptor, bbox=(0.0, 0.0, 0.0, 0.0))
     appearance_stream = TextStreamAppearance(
         layout=BaseStreamConfig(rectangle=RectangleObject((0, 0, 100, 10)), border_width=0),
         text="word " * 40,
@@ -776,4 +778,3 @@ def test_scale_text__multiline_with_degenerate_font_bbox() -> None:
         is_multiline=True,
     )
     assert b"/Helv 12 Tf" not in appearance_stream.get_data()
-
