@@ -6,6 +6,7 @@ import pytest
 
 import pypdf.xmp
 from pypdf import PdfReader, PdfWriter
+from pypdf.errors import XmpDocumentError
 from pypdf.generic import StreamObject
 from pypdf.xmp import XmpInformation
 
@@ -19,6 +20,19 @@ def _roundtrip_xmp_metadata(xmp: XmpInformation) -> XmpInformation:
     reread = PdfReader(output, strict=True).xmp_metadata
     assert reread is not None
     return reread
+
+
+def test_xmp_namespace_missing_owner_document(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing owner document raises the expected error without modifying the parent."""
+    xmp = XmpInformation.create()
+    parent = xmp.rdf_root
+    original_xml = parent.toxml()
+    monkeypatch.setattr(parent, "ownerDocument", None)
+
+    with pytest.raises(XmpDocumentError, match=r"^XMP Document is None$"):
+        xmp._create_element(parent, pypdf.xmp.PDF_NAMESPACE, "Producer")
+
+    assert parent.toxml() == original_xml
 
 
 @pytest.mark.parametrize(
