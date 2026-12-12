@@ -695,10 +695,10 @@ def _resolve_ttf_char_code(char_code: int, glyph_name: str, encoding: str | None
         return unipoint
     if encoding is None:
         return None
-    try:
-        return bytes([char_code]).decode(encoding)
-    except UnicodeDecodeError:
-        return None
+    # No need to guard against UnicodeDecodeError because all 0 <= character codes < 256 will
+    # decode cleanly with "mac_roman", and fontTools cmap tables store character codes as
+    # unsigned ints, which means that we don't need to take into account negative values.
+    return bytes([char_code]).decode(encoding)
 
 
 def _has_standard_macintosh_glyph_order(
