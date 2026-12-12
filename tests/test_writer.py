@@ -2641,6 +2641,25 @@ def test_named_dest_page_number():
     assert len(writer.root_object["/Names"]["/Dests"]["/Names"]) == 6
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"CheckBox1": "/Yes", "section.CheckBox1": "/Off"}, "/Off"),
+        ({"section.CheckBox1": "/Off", "CheckBox1": "/Yes"}, "/Yes"),
+        ({"section.CheckBox1": "/Yes"}, "/Yes"),
+        ({"CheckBox1": "/Yes"}, "/Yes"),
+    ],
+)
+def test_update_form_fields__qualified_and_short_names(fields, expected):
+    writer = PdfWriter(clone_from=RESOURCE_ROOT / "FormTestFromOo.pdf")
+    page = writer.pages[0]
+    checkbox = next(a.get_object() for a in page["/Annots"] if a.get_object().get("/T") == "CheckBox1")
+    checkbox[NameObject("/TM")] = TextStringObject("section.CheckBox1")
+    writer.update_page_form_field_values(page, fields)
+    assert checkbox["/V"] == expected
+    assert checkbox["/AS"] == expected
+
+
 def test_update_form_fields(caplog, tmp_path):
     write_data_here = tmp_path / "out.pdf"
     writer = PdfWriter(clone_from=RESOURCE_ROOT / "FormTestFromOo.pdf")
